@@ -1,0 +1,2798 @@
+openapi: 3.1.0
+jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
+
+info:
+  title: Chat Host Protocol (CHP) REST API
+  version: 1.0.0-draft.3
+  summary: REST and streaming endpoints for AI chat applications that act as MCP hosts.
+  description: |
+    This document describes every HTTP endpoint of the Chat Host Protocol (CHP) 1.0.
+    Behavior is normative in `SPEC.md`; section numbers (§) refer to that document.
+
+    **Streaming endpoints** respond with `text/event-stream`. Each SSE `data:` line is
+    one JSON event defined in `chp-events.schema.json`. OpenAPI cannot describe an
+    event stream precisely, so those responses reference the event schema for a
+    single event.
+
+    **Errors** use RFC 9457 Problem Details (`application/problem+json`) with an
+    added `code` and `retryable` (§12).
+
+    **Versioning.** Clients SHOULD send `CHP-Version: 1.0`; Hosts MUST return it on every response (§5.1).
+  contact:
+    name: CHP Editors
+    url: https://github.com/your-org/chat-host-protocol
+  license:
+    name: Apache 2.0
+    identifier: Apache-2.0
+
+servers:
+  - url: '{scheme}://{host}{basePath}'
+    description: Any CHP Host. The base path MUST end with the major version (`/v1`).
+    variables:
+      scheme:
+        default: https
+        enum: [https, http]
+      host:
+        default: localhost:8080
+        description: Host name and optional port.
+      basePath:
+        default: /chp/v1
+        description: Host-defined prefix ending in `/v1`.
+
+security:
+  - bearerAuth: []
+
+tags:
+  - name: Capabilities
+    description: Host discovery (§17.3).
+  - name: Models
+    description: Models the Host offers for chat (§8.5).
+  - name: Conversations
+    description: Conversation management (§7).
+  - name: Runs
+    description: Start, observe, cancel, and continue runs (§8).
+  - name: Approvals
+    description: Tool-call consent (§9.5).
+  - name: MCP Servers
+    description: MCP server registration and authorization (§9.1–9.3).
+  - name: MCP Tools
+    description: Tool listing and permissions (§9.4).
+  - name: Feedback
+    description: Message feedback (§13).
+
+paths:
+
+  /capabilities:
+    get:
+      tags: [Capabilities]
+      operationId: getCapabilities
+      summary: Get Host capabilities
+      description: Returns supported profiles, optional capabilities, and limits. Clients SHOULD call this at startup (§17.3).
+      responses:
+        '200':
+          description: Host capabilities.
+          headers:
+            CHP-Version: { $ref: '#/components/headers/CHP-Version' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Capabilities' }
+              examples:
+                default: { $ref: '#/components/examples/Capabilities' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  # ──────────────────────────────── Models ────────────────────────────────
+
+  /models:
+    get:
+      tags: [Models]
+      operationId: listModels
+      summary: List models
+      description: |
+        Returns the models this User may chat with (§8.5). Exactly one is marked `default`.
+        Clients fill the model picker from this list and send the chosen `id` as `modelId`
+        when they send a message.
+      responses:
+        '200':
+          description: Available models.
+          headers:
+            CHP-Version: { $ref: '#/components/headers/CHP-Version' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ModelList' }
+              examples:
+                default: { $ref: '#/components/examples/ModelList' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  # ───────────────────────────── Conversations ─────────────────────────────
+
+  /conversations:
+    get:
+      tags: [Conversations]
+      operationId: listConversations
+      summary: List conversations
+      description: Lists the authenticated User's conversations (§7.2).
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - name: q
+          in: query
+          description: Full-text search over titles (and, at Host discretion, content).
+          schema: { type: string, maxLength: 500 }
+        - name: order
+          in: query
+          schema: { type: string, enum: [updated_desc, created_desc], default: updated_desc }
+      responses:
+        '200':
+          description: A page of conversations.
+          headers:
+            CHP-Version: { $ref: '#/components/headers/CHP-Version' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConversationList' }
+              examples:
+                default: { $ref: '#/components/examples/ConversationList' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '422': { $ref: '#/components/responses/InvalidRequest' }
+    post:
+      tags: [Conversations]
+      operationId: createConversation
+      summary: Create a conversation
+      description: Creates an empty conversation (§7.1).
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateConversationRequest' }
+            examples:
+              default:
+                value: { title: null, metadata: { acme.workspace: support } }
+      responses:
+        '201':
+          description: Conversation created.
+          headers:
+            CHP-Version: { $ref: '#/components/headers/CHP-Version' }
+            Location:
+              description: URL of the new conversation.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Conversation' }
+              examples:
+                default: { $ref: '#/components/examples/ConversationNew' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '422': { $ref: '#/components/responses/InvalidRequest' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /conversations/{conversationId}:
+    parameters:
+      - $ref: '#/components/parameters/ConversationId'
+    get:
+      tags: [Conversations]
+      operationId: getConversation
+      summary: Get a conversation
+      description: Returns conversation metadata without messages (§7.3).
+      responses:
+        '200':
+          description: The conversation.
+          headers:
+            CHP-Version: { $ref: '#/components/headers/CHP-Version' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Conversation' }
+              examples:
+                default: { $ref: '#/components/examples/Conversation' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Conversations]
+      operationId: updateConversation
+      summary: Rename or update a conversation
+      description: |
+        Updates the title or metadata (§7.5). Setting `title` sets `titleSource` to `user`;
+        the Host MUST NOT overwrite a user-set title with a generated one.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateConversationRequest' }
+            examples:
+              rename:
+                value: { title: EU refund questions }
+      responses:
+        '200':
+          description: The updated conversation.
+          headers:
+            CHP-Version: { $ref: '#/components/headers/CHP-Version' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Conversation' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/InvalidRequest' }
+    delete:
+      tags: [Conversations]
+      operationId: deleteConversation
+      summary: Delete a conversation
+      description: |
+        Cancels any active run, expires pending approvals, and makes the conversation,
+        messages, references, checkpoints, and stored tool results inaccessible (§7.6).
+      responses:
+        '204':
+          description: Deleted.
+          headers:
+            CHP-Version: { $ref: '#/components/headers/CHP-Version' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /conversations/{conversationId}/messages:
+    parameters:
+      - $ref: '#/components/parameters/ConversationId'
+    get:
+      tags: [Conversations]
+      operationId: listMessages
+      summary: List messages
+      description: |
+        Returns messages with parts, references, and the requesting User's feedback (§7.4).
+        Messages of an active run are returned with `status: in_progress`.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - name: order
+          in: query
+          schema: { type: string, enum: [asc, desc], default: asc }
+      responses:
+        '200':
+          description: A page of messages.
+          headers:
+            CHP-Version: { $ref: '#/components/headers/CHP-Version' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MessageList' }
+              examples:
+                default: { $ref: '#/components/examples/MessageList' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Runs]
+      operationId: sendMessage
+      summary: Send a message (starts a run, returns SSE)
+      description: |
+        Persists the user message and starts a run. The response is an SSE stream of CHP events (§6, §8.1).
+        The Host decides whether to answer directly, retrieve, call tools, or combine them.
+        Validation errors are returned as ordinary HTTP errors before any stream starts.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/Traceparent'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SendMessageRequest' }
+            examples:
+              default: { $ref: '#/components/examples/SendMessageRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/EventStream' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/InvalidRequest' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /conversations/{conversationId}/approvals:
+    parameters:
+      - $ref: '#/components/parameters/ConversationId'
+    get:
+      tags: [Approvals]
+      operationId: listApprovals
+      summary: List approvals of a conversation
+      description: |
+        Returns approvals, by default only pending ones, so a Client can restore the approval UI
+        after a reload (§9.5.6).
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [pending, all], default: pending }
+      responses:
+        '200':
+          description: Approvals.
+          headers:
+            CHP-Version: { $ref: '#/components/headers/CHP-Version' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Approval' }
+              examples:
+                default:
+                  value:
+                    data:
+                      - id: apr_31
+                        toolCallId: tc_9
+                        runId: run_A
+                        conversationId: conv_91A
+                        server: { id: srv_crm, name: CRM }
+                        tool: create_ticket
+                        title: Create support ticket
+                        args: { customerId: C-102, subject: Refund request, priority: high, apiKey: '[REDACTED]' }
+                        redactedPaths: [/apiKey]
+                        reason: policy_ask
+                        allowedScopes: [once, conversation, always]
+                        status: pending
+                        createdAt: '2026-12-19T12:05:01.200Z'
+                        expiresAt: '2026-12-20T12:05:01.200Z'
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ───────────────────────────────── Runs ─────────────────────────────────
+
+  /runs/{runId}:
+    parameters:
+      - $ref: '#/components/parameters/RunId'
+    get:
+      tags: [Runs]
+      operationId: getRun
+      summary: Get a run
+      description: Returns run status, finish reason, and usage (§8.2).
+      responses:
+        '200':
+          description: The run.
+          headers:
+            CHP-Version: { $ref: '#/components/headers/CHP-Version' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Run' }
+              examples:
+                default: { $ref: '#/components/examples/Run' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /runs/{runId}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/RunId'
+    post:
+      tags: [Runs]
+      operationId: cancelRun
+      summary: Cancel a run
+      description: |
+        Requests cancellation (§8.3). Clients SHOULD call this and also abort their stream reader.
+        Hosts MUST NOT rely on connection closure to detect cancellation.
+        Cancelling a run that has already ended returns `200` with the final run and has no effect.
+      responses:
+        '200':
+          description: The run had already ended.
+          headers:
+            CHP-Version: { $ref: '#/components/headers/CHP-Version' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Run' }
+        '202':
+          description: Cancellation accepted.
+          headers:
+            CHP-Version: { $ref: '#/components/headers/CHP-Version' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Run' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /runs/{runId}/continue:
+    parameters:
+      - $ref: '#/components/parameters/RunId'
+    post:
+      tags: [Runs]
+      operationId: continueRun
+      summary: Continue a paused run (returns SSE)
+      description: |
+        Starts a new run from the checkpoint of a run that ended with `needs_continue` or `length` (§8.4).
+        The new run's `run.started.parentRunId` equals `runId`.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/Traceparent'
+      responses:
+        '200': { $ref: '#/components/responses/EventStream' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /runs/{runId}/approvals:
+    parameters:
+      - $ref: '#/components/parameters/RunId'
+    post:
+      tags: [Approvals]
+      operationId: submitApprovals
+      summary: Submit approval decisions (resumes the run, returns SSE)
+      description: |
+        Submits a decision for **every** pending approval of a run that ended with
+        `awaiting_approval`, then resumes from its checkpoint as a new run (§9.5.2).
+        The Host re-checks permissions at execution time.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/Traceparent'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SubmitApprovalsRequest' }
+            examples:
+              approveOnce:
+                value:
+                  decisions:
+                    - { approvalId: apr_31, decision: approve, scope: once }
+              mixed:
+                value:
+                  decisions:
+                    - { approvalId: apr_31, decision: approve, scope: conversation }
+                    - { approvalId: apr_32, decision: deny }
+      responses:
+        '200': { $ref: '#/components/responses/EventStream' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/InvalidRequest' }
+
+  /runs/{runId}/events:
+    parameters:
+      - $ref: '#/components/parameters/RunId'
+    get:
+      tags: [Runs]
+      operationId: getRunEvents
+      summary: Replay or resume a run's events (capability `streamResume`)
+      description: |
+        With `Accept: text/event-stream`, returns events with `seq` greater than `Last-Event-ID`,
+        then live events until the terminal event (§6.7).
+
+        With `Accept: application/json`, returns the events recorded so far as one JSON document,
+        without waiting for the run to finish. Useful for debugging and conformance testing.
+
+        Only available if the Host advertises `capabilities.streamResume: true`.
+      parameters:
+        - name: Last-Event-ID
+          in: header
+          required: false
+          description: The last `seq` the Client received. Omit to replay from the start.
+          schema: { type: integer, minimum: 0 }
+        - name: after
+          in: query
+          required: false
+          description: Same as `Last-Event-ID`, for clients that cannot set headers. The header wins if both are sent.
+          schema: { type: integer, minimum: 0 }
+      responses:
+        '200':
+          description: Replayed (and, for SSE, live) events.
+          headers:
+            CHP-Version: { $ref: '#/components/headers/CHP-Version' }
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: SSE body; each `data` line is one `ChpEvent` (§6.3).
+            application/json:
+              schema: { $ref: '#/components/schemas/RunEventList' }
+              examples:
+                default:
+                  value:
+                    data:
+                      - { v: '1.0', type: run.started, seq: 1, runId: run_7Q2, conversationId: conv_91A, ts: '2026-12-19T11:58:00.010Z', userMessageId: msg_u1, modelId: gpt-4o }
+                      - { v: '1.0', type: run.completed, seq: 2, runId: run_7Q2, conversationId: conv_91A, ts: '2026-12-19T11:58:02.320Z', finishReason: stop }
+                    complete: true
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '410':
+          description: Replay window expired.
+          headers:
+            CHP-Version: { $ref: '#/components/headers/CHP-Version' }
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '501': { $ref: '#/components/responses/NotImplemented' }
+
+  /runs/{runId}/tool-calls/{toolCallId}/result:
+    parameters:
+      - $ref: '#/components/parameters/RunId'
+      - name: toolCallId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Id' }
+    get:
+      tags: [Runs]
+      operationId: getToolCallResult
+      summary: Get the full (redacted) result of a tool call
+      description: Target of `fullResultUrl` when a streamed result was truncated (§10.3).
+      responses:
+        '200':
+          description: Complete, redacted tool result.
+          headers:
+            CHP-Version: { $ref: '#/components/headers/CHP-Version' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ToolResult' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ───────────────────────────── MCP Servers ─────────────────────────────
+
+  /mcp/servers:
+    get:
+      tags: [MCP Servers]
+      operationId: listMcpServers
+      summary: List MCP servers
+      description: Lists organization and user servers visible to the User, with the User's auth status (§9.1).
+      responses:
+        '200':
+          description: Servers.
+          headers:
+            CHP-Version: { $ref: '#/components/headers/CHP-Version' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/McpServer' }
+              examples:
+                default:
+                  value:
+                    data:
+                      - id: srv_crm
+                        name: CRM
+                        description: Customer and order data
+                        url: https://mcp.crm.example.com/mcp
+                        transport: streamable_http
+                        auth: { type: oauth, status: connected, scopes: ['orders:read'], expiresAt: '2026-12-19T12:58:00Z' }
+                        health: online
+                        defaultPermission: ask
+                        permissionLocked: false
+                        toolCount: 12
+                        scope: organization
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    post:
+      tags: [MCP Servers]
+      operationId: createMcpServer
+      summary: Register an MCP server
+      description: Hosts MAY restrict this to administrators, or allow Users to add `user`-scoped servers (§9.2).
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateMcpServerRequest' }
+            examples:
+              oauth:
+                value:
+                  name: CRM
+                  description: Customer and order data
+                  url: https://mcp.crm.example.com/mcp
+                  transport: streamable_http
+                  auth: { type: oauth }
+                  defaultPermission: ask
+                  scope: organization
+      responses:
+        '201':
+          description: Server registered.
+          headers:
+            CHP-Version: { $ref: '#/components/headers/CHP-Version' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/McpServer' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/InvalidRequest' }
+
+  /mcp/servers/{serverId}:
+    parameters:
+      - $ref: '#/components/parameters/ServerId'
+    get:
+      tags: [MCP Servers]
+      operationId: getMcpServer
+      summary: Get an MCP server
+      description: Returns one server with the User's authorization status and health (§9.1).
+      responses:
+        '200':
+          description: The server.
+          headers:
+            CHP-Version: { $ref: '#/components/headers/CHP-Version' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/McpServer' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [MCP Servers]
+      operationId: updateMcpServer
+      summary: Update an MCP server
+      description: Updates name, description, or the administrator default permission. To change the User's own server default, use `PUT /mcp/servers/{serverId}/permission`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateMcpServerRequest' }
+      responses:
+        '200':
+          description: The updated server.
+          headers:
+            CHP-Version: { $ref: '#/components/headers/CHP-Version' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/McpServer' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/InvalidRequest' }
+    delete:
+      tags: [MCP Servers]
+      operationId: deleteMcpServer
+      summary: Remove an MCP server
+      description: Removes the server and revokes stored tokens.
+      responses:
+        '204':
+          description: Removed.
+          headers:
+            CHP-Version: { $ref: '#/components/headers/CHP-Version' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /mcp/servers/{serverId}/connect:
+    parameters:
+      - $ref: '#/components/parameters/ServerId'
+    post:
+      tags: [MCP Servers]
+      operationId: connectMcpServer
+      summary: Start authorization for an MCP server
+      description: |
+        Returns an authorization URL for the OAuth 2.1 + PKCE flow (§9.3.1). After the Identity Provider
+        redirects to the Host's callback, the Host stores encrypted tokens per (User, Server) and
+        redirects to `returnUrl`, which MUST be on the Host's allow-list.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                returnUrl: { type: string, format: uri }
+            examples:
+              default:
+                value: { returnUrl: https://app.example.com/settings/connections }
+      responses:
+        '200':
+          description: Authorization URL.
+          headers:
+            CHP-Version: { $ref: '#/components/headers/CHP-Version' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [authorizationUrl]
+                properties:
+                  authorizationUrl: { type: string, format: uri }
+              examples:
+                default:
+                  value: { authorizationUrl: 'https://idp.example.com/authorize?client_id=chp-host&code_challenge=E9Mel&state=xyz' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/InvalidRequest' }
+
+  /mcp/servers/{serverId}/connection:
+    parameters:
+      - $ref: '#/components/parameters/ServerId'
+    delete:
+      tags: [MCP Servers]
+      operationId: disconnectMcpServer
+      summary: Disconnect the User from an MCP server
+      description: Deletes, and where supported revokes, the User's tokens for this server.
+      responses:
+        '204':
+          description: Disconnected.
+          headers:
+            CHP-Version: { $ref: '#/components/headers/CHP-Version' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /mcp/servers/{serverId}/refresh-tools:
+    parameters:
+      - $ref: '#/components/parameters/ServerId'
+    post:
+      tags: [MCP Tools]
+      operationId: refreshMcpTools
+      summary: Re-fetch tools from the server
+      description: Re-lists tools and recomputes fingerprints. Changed tools revert User `allow` grants to `ask` (§9.4.5).
+      responses:
+        '200':
+          description: Current tools.
+          headers:
+            CHP-Version: { $ref: '#/components/headers/CHP-Version' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ToolList' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '502':
+          description: The MCP server could not be reached.
+          headers:
+            CHP-Version: { $ref: '#/components/headers/CHP-Version' }
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /mcp/servers/{serverId}/permission:
+    parameters:
+      - $ref: '#/components/parameters/ServerId'
+    put:
+      tags: [MCP Tools]
+      operationId: setServerPermission
+      summary: Set the User's default permission for a server
+      description: Applies to every tool of the server without a tool override (§9.4.3–9.4.4).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetPermissionRequest' }
+            examples:
+              ask:
+                value: { mode: ask }
+      responses:
+        '200':
+          description: The updated server.
+          headers:
+            CHP-Version: { $ref: '#/components/headers/CHP-Version' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/McpServer' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /mcp/servers/{serverId}/tools:
+    parameters:
+      - $ref: '#/components/parameters/ServerId'
+    get:
+      tags: [MCP Tools]
+      operationId: listServerTools
+      summary: List tools of a server
+      description: Returns the server's tools with the effective permission for the User and change-detection fingerprints (§9.4.1).
+      responses:
+        '200':
+          description: Tools with effective permissions for the User.
+          headers:
+            CHP-Version: { $ref: '#/components/headers/CHP-Version' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ToolList' }
+              examples:
+                default: { $ref: '#/components/examples/ToolList' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /mcp/servers/{serverId}/tools/{toolName}/permission:
+    parameters:
+      - $ref: '#/components/parameters/ServerId'
+      - $ref: '#/components/parameters/ToolName'
+    put:
+      tags: [MCP Tools]
+      operationId: setToolPermission
+      summary: Set the User's permission override for one tool
+      description: Overrides the server default for this tool. Fails with `permission_locked` if an organization lock applies (§9.4.3–9.4.4).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetPermissionRequest' }
+            examples:
+              allow:
+                value: { mode: allow }
+      responses:
+        '200':
+          description: The updated tool.
+          headers:
+            CHP-Version: { $ref: '#/components/headers/CHP-Version' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Tool' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [MCP Tools]
+      operationId: resetToolPermission
+      summary: Remove the User's override for one tool
+      description: Falls back to the server default.
+      responses:
+        '200':
+          description: The updated tool.
+          headers:
+            CHP-Version: { $ref: '#/components/headers/CHP-Version' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Tool' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /mcp/tools:
+    get:
+      tags: [MCP Tools]
+      operationId: listTools
+      summary: List tools across servers
+      description: Returns tools from every server visible to the User, optionally filtered by server or effective permission (§9.4.1).
+      parameters:
+        - name: serverId
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/Id' }
+        - name: permission
+          in: query
+          required: false
+          description: Filter by effective mode.
+          schema: { $ref: '#/components/schemas/PermissionMode' }
+      responses:
+        '200':
+          description: Tools with effective permissions for the User.
+          headers:
+            CHP-Version: { $ref: '#/components/headers/CHP-Version' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ToolList' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  # ───────────────────────────────── Feedback ─────────────────────────────────
+
+  /messages/{messageId}/feedback:
+    parameters:
+      - name: messageId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Id' }
+    put:
+      tags: [Feedback]
+      operationId: putFeedback
+      summary: Submit or replace feedback on an assistant message
+      description: One feedback per (User, message); `PUT` replaces it (§13).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FeedbackRequest' }
+            examples:
+              down:
+                value: { rating: down, reasons: [incorrect, missing_citation], comment: The policy changed in November. }
+      responses:
+        '200':
+          description: Stored feedback.
+          headers:
+            CHP-Version: { $ref: '#/components/headers/CHP-Version' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Feedback' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/InvalidRequest' }
+    delete:
+      tags: [Feedback]
+      operationId: deleteFeedback
+      summary: Delete feedback
+      description: Removes the User's feedback on the message (§13.2).
+      responses:
+        '204':
+          description: Deleted.
+          headers:
+            CHP-Version: { $ref: '#/components/headers/CHP-Version' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+components:
+
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: End-user authentication between Client and Host. The mechanism behind the token is Host-defined (§5.3).
+
+  headers:
+    CHP-Version:
+      description: Protocol version, `MAJOR.MINOR`.
+      required: true
+      schema: { type: string, pattern: '^1\.[0-9]+$', examples: ['1.0'] }
+    Retry-After:
+      description: Seconds to wait before retrying.
+      schema: { type: integer, minimum: 0 }
+
+  parameters:
+    ConversationId:
+      name: conversationId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Id' }
+    RunId:
+      name: runId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Id' }
+    ServerId:
+      name: serverId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Id' }
+    ToolName:
+      name: toolName
+      in: path
+      required: true
+      description: MCP tool name as exposed by the server.
+      schema: { type: string, pattern: '^[A-Za-z0-9_.-]{1,128}$' }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    Cursor:
+      name: cursor
+      in: query
+      description: Opaque cursor from a previous `nextCursor`.
+      schema: { type: string }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: Client-generated UUID; Hosts SHOULD retain for at least 24 hours (§5.6).
+      schema: { type: string, format: uuid }
+    Traceparent:
+      name: traceparent
+      in: header
+      required: false
+      description: W3C Trace Context header (§5.7, §16).
+      schema: { type: string, pattern: '^[0-9a-f]{2}-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$' }
+
+  responses:
+    EventStream:
+      description: |
+        SSE stream of CHP events. Each event is framed as `event: <type>`, `id: <seq>`, `data: <JSON>`
+        followed by a blank line (§6.3). The stream ends after exactly one `run.completed` or `run.error`.
+      headers:
+        CHP-Version: { $ref: '#/components/headers/CHP-Version' }
+        Cache-Control:
+          schema: { type: string, const: 'no-cache, no-transform' }
+        X-Accel-Buffering:
+          schema: { type: string, const: 'no' }
+      content:
+        text/event-stream:
+          schema:
+            type: string
+            description: |
+              A `text/event-stream` body. The `data` line of each SSE message is one JSON
+              event matching `#/components/schemas/ChpEvent` (defined in `chp-events.schema.json`).
+            x-chp-event-schema:
+              $ref: '#/components/schemas/ChpEvent'
+          example: |
+            event: run.started
+            id: 1
+            data: {"v":"1.0","type":"run.started","seq":1,"runId":"run_7Q2","conversationId":"conv_91A","ts":"2026-12-19T11:58:00.010Z","userMessageId":"msg_u1","modelId":"gpt-4o"}
+
+            event: message.started
+            id: 2
+            data: {"v":"1.0","type":"message.started","seq":2,"runId":"run_7Q2","conversationId":"conv_91A","ts":"2026-12-19T11:58:01.300Z","messageId":"msg_a1","role":"assistant"}
+
+            event: message.delta
+            id: 3
+            data: {"v":"1.0","type":"message.delta","seq":3,"runId":"run_7Q2","conversationId":"conv_91A","ts":"2026-12-19T11:58:01.350Z","messageId":"msg_a1","delta":"Hello!"}
+
+            event: message.completed
+            id: 4
+            data: {"v":"1.0","type":"message.completed","seq":4,"runId":"run_7Q2","conversationId":"conv_91A","ts":"2026-12-19T11:58:01.900Z","messageId":"msg_a1","finishReason":"stop"}
+
+            event: run.completed
+            id: 5
+            data: {"v":"1.0","type":"run.completed","seq":5,"runId":"run_7Q2","conversationId":"conv_91A","ts":"2026-12-19T11:58:01.910Z","finishReason":"stop"}
+
+    Unauthenticated:
+      description: Missing or invalid credentials.
+      headers:
+        CHP-Version: { $ref: '#/components/headers/CHP-Version' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: https://chp.example.org/errors/unauthenticated
+            title: Unauthenticated
+            status: 401
+            code: unauthenticated
+            retryable: false
+    Forbidden:
+      description: Not permitted, or the permission is locked by policy (`permission_locked`).
+      headers:
+        CHP-Version: { $ref: '#/components/headers/CHP-Version' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: https://chp.example.org/errors/permission_locked
+            title: Permission locked
+            status: 403
+            code: permission_locked
+            detail: This tool is locked to "deny" by your organization.
+            retryable: false
+    NotFound:
+      description: The resource does not exist for this User. Also returned for other Users' resources (§5.3).
+      headers:
+        CHP-Version: { $ref: '#/components/headers/CHP-Version' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: https://chp.example.org/errors/not_found
+            title: Not found
+            status: 404
+            code: not_found
+            retryable: false
+    Conflict:
+      description: '`run_in_progress`, `approvals_pending`, or `invalid_state`.'
+      headers:
+        CHP-Version: { $ref: '#/components/headers/CHP-Version' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          examples:
+            approvalsPending:
+              value:
+                type: https://chp.example.org/errors/approvals_pending
+                title: Approvals pending
+                status: 409
+                code: approvals_pending
+                detail: Resolve 1 pending tool approval or set denyPendingApprovals.
+                retryable: false
+                pendingApprovalIds: [apr_31]
+            runInProgress:
+              value:
+                type: https://chp.example.org/errors/run_in_progress
+                title: Run in progress
+                status: 409
+                code: run_in_progress
+                retryable: true
+                activeRunId: run_7Q2
+    InvalidRequest:
+      description: '`invalid_request`, `incomplete_decisions`, or `model_not_available`.'
+      headers:
+        CHP-Version: { $ref: '#/components/headers/CHP-Version' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: https://chp.example.org/errors/invalid_request
+            title: Invalid request
+            status: 422
+            code: invalid_request
+            detail: message.parts must contain at least one part.
+            retryable: false
+            errors:
+              - { pointer: /message/parts, detail: must contain at least 1 item }
+    RateLimited:
+      description: Rate limit exceeded.
+      headers:
+        CHP-Version: { $ref: '#/components/headers/CHP-Version' }
+        Retry-After: { $ref: '#/components/headers/Retry-After' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: https://chp.example.org/errors/rate_limited
+            title: Rate limited
+            status: 429
+            code: rate_limited
+            retryable: true
+            retryAfterMs: 2000
+    InternalError:
+      description: Unexpected Host failure (`internal_error`). The body MUST NOT include stack traces or secrets.
+      headers:
+        CHP-Version: { $ref: '#/components/headers/CHP-Version' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: https://chp.example.org/errors/internal_error
+            title: Internal error
+            status: 500
+            code: internal_error
+            retryable: true
+    NotImplemented:
+      description: The optional capability is not supported by this Host.
+      headers:
+        CHP-Version: { $ref: '#/components/headers/CHP-Version' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
+  schemas:
+
+    # BEGIN GENERATED: event schemas
+    # Copied from schema/chp-events.schema.json by tools/sync_event_schemas.py.
+    # Do not edit by hand: change the event schema and re-run the script.
+    ChpEvent:
+      title: Chat Host Protocol (CHP) 1.0 - Stream Events
+      description: JSON Schema for every event carried in the `data:` field of a CHP Server-Sent Events stream.
+        Each event is a JSON object with a common envelope and a `type` discriminator. Receivers MUST ignore
+        unknown properties and unknown event types (see SPEC.md §6.6).
+      type: object
+      required:
+      - type
+      properties:
+        type:
+          type: string
+      oneOf:
+      - $ref: '#/components/schemas/RunStartedEvent'
+      - $ref: '#/components/schemas/RunCompletedEvent'
+      - $ref: '#/components/schemas/RunErrorEvent'
+      - $ref: '#/components/schemas/MessageStartedEvent'
+      - $ref: '#/components/schemas/MessageDeltaEvent'
+      - $ref: '#/components/schemas/MessageCompletedEvent'
+      - $ref: '#/components/schemas/ReasoningStartedEvent'
+      - $ref: '#/components/schemas/ReasoningDeltaEvent'
+      - $ref: '#/components/schemas/ReasoningCompletedEvent'
+      - $ref: '#/components/schemas/ToolStartedEvent'
+      - $ref: '#/components/schemas/ToolApprovalRequiredEvent'
+      - $ref: '#/components/schemas/ToolApprovalResolvedEvent'
+      - $ref: '#/components/schemas/ToolProgressEvent'
+      - $ref: '#/components/schemas/ToolCompletedEvent'
+      - $ref: '#/components/schemas/ReferencesAddedEvent'
+      - $ref: '#/components/schemas/ConversationUpdatedEvent'
+      - $ref: '#/components/schemas/AuthRequiredEvent'
+      - $ref: '#/components/schemas/SuggestionsEvent'
+      - $ref: '#/components/schemas/CheckpointSavedEvent'
+      - $ref: '#/components/schemas/PingEvent'
+      - $ref: '#/components/schemas/CustomEvent'
+    Id:
+      description: Opaque identifier. Servers choose the format (UUID, ULID, prefixed id, ...). Clients MUST
+        NOT parse it.
+      type: string
+      minLength: 1
+      maxLength: 256
+    Envelope:
+      description: Fields present on every event (SPEC.md §6.2). Each event definition adds its own required
+        `type` constant.
+      type: object
+      required:
+      - v
+      - seq
+      - runId
+      - conversationId
+      - ts
+      properties:
+        v:
+          description: Protocol version in MAJOR.MINOR form.
+          type: string
+          pattern: ^1\.[0-9]+$
+        seq:
+          description: Monotonically increasing sequence number within a run, starting at 1, without gaps.
+            Equals the SSE `id:` field.
+          type: integer
+          minimum: 1
+        runId:
+          $ref: '#/components/schemas/Id'
+        conversationId:
+          $ref: '#/components/schemas/Id'
+        ts:
+          description: Event creation time, RFC 3339 UTC with millisecond precision.
+          type: string
+          format: date-time
+        traceId:
+          description: Optional W3C trace id (32 lowercase hex chars) for OpenTelemetry correlation.
+          type: string
+          pattern: ^[0-9a-f]{32}$
+        extensions:
+          description: Vendor-specific data. Keys MUST be namespaced (e.g. `acme.priority`).
+          type: object
+          propertyNames:
+            pattern: ^[a-z0-9-]+(\.[a-zA-Z0-9_-]+)+$
+    Usage:
+      type: object
+      properties:
+        modelId:
+          description: Id of the model that produced the output, as listed by GET /models.
+          type: string
+        inputTokens:
+          type: integer
+          minimum: 0
+        outputTokens:
+          type: integer
+          minimum: 0
+        reasoningTokens:
+          type: integer
+          minimum: 0
+        cacheReadTokens:
+          type: integer
+          minimum: 0
+        cacheWriteTokens:
+          type: integer
+          minimum: 0
+        totalTokens:
+          type: integer
+          minimum: 0
+        toolCalls:
+          type: integer
+          minimum: 0
+        durationMs:
+          type: integer
+          minimum: 0
+    Error:
+      type: object
+      required:
+      - code
+      - message
+      - retryable
+      properties:
+        code:
+          description: Stable machine-readable code. Standard codes are listed in SPEC.md §12.2; custom codes
+            MUST be namespaced (`acme.quota_exceeded`).
+          type: string
+          pattern: ^([a-z][a-z0-9_]*|[a-z0-9-]+(\.[a-z0-9_-]+)+)$
+        message:
+          description: Human-readable, safe to show to end users. MUST NOT contain stack traces or secrets.
+          type: string
+        retryable:
+          type: boolean
+        retryAfterMs:
+          type: integer
+          minimum: 0
+        details:
+          type: object
+    ServerRef:
+      description: Identifies the MCP server that owns a tool. `id` is the host-assigned id from the MCP Host
+        API.
+      type: object
+      required:
+      - id
+      - name
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        name:
+          type: string
+    PermissionMode:
+      type: string
+      enum:
+      - allow
+      - ask
+      - deny
+    Annotations:
+      description: MCP content annotations.
+      type: object
+      properties:
+        audience:
+          type: array
+          items:
+            type: string
+            enum:
+            - user
+            - assistant
+        priority:
+          type: number
+          minimum: 0
+          maximum: 1
+        lastModified:
+          type: string
+          format: date-time
+    ContentBlock:
+      description: MCP tool result content block, passed through unchanged (SPEC.md §10.2).
+      oneOf:
+      - $ref: '#/components/schemas/TextContent'
+      - $ref: '#/components/schemas/ImageContent'
+      - $ref: '#/components/schemas/AudioContent'
+      - $ref: '#/components/schemas/ResourceLinkContent'
+      - $ref: '#/components/schemas/EmbeddedResourceContent'
+    TextContent:
+      type: object
+      required:
+      - type
+      - text
+      properties:
+        type:
+          const: text
+        text:
+          type: string
+        annotations:
+          $ref: '#/components/schemas/Annotations'
+    ImageContent:
+      type: object
+      required:
+      - type
+      - mimeType
+      anyOf:
+      - required:
+        - data
+        properties:
+          data:
+            type: string
+      - required:
+        - url
+        properties:
+          url:
+            type: string
+      properties:
+        type:
+          const: image
+        mimeType:
+          type: string
+          pattern: ^image/
+        data:
+          type: string
+          contentEncoding: base64
+        url:
+          type: string
+          format: uri-reference
+          description: 'CHP extension: host MAY replace large `data` with a URL served by the host.'
+        annotations:
+          $ref: '#/components/schemas/Annotations'
+    AudioContent:
+      type: object
+      required:
+      - type
+      - mimeType
+      anyOf:
+      - required:
+        - data
+        properties:
+          data:
+            type: string
+      - required:
+        - url
+        properties:
+          url:
+            type: string
+      properties:
+        type:
+          const: audio
+        mimeType:
+          type: string
+          pattern: ^audio/
+        data:
+          type: string
+          contentEncoding: base64
+        url:
+          type: string
+          format: uri-reference
+        annotations:
+          $ref: '#/components/schemas/Annotations'
+    ResourceLinkContent:
+      type: object
+      required:
+      - type
+      - uri
+      - name
+      properties:
+        type:
+          const: resource_link
+        uri:
+          type: string
+        name:
+          type: string
+        title:
+          type: string
+        description:
+          type: string
+        mimeType:
+          type: string
+        size:
+          type: integer
+          minimum: 0
+        annotations:
+          $ref: '#/components/schemas/Annotations'
+    EmbeddedResourceContent:
+      type: object
+      required:
+      - type
+      - resource
+      properties:
+        type:
+          const: resource
+        resource:
+          type: object
+          required:
+          - uri
+          anyOf:
+          - required:
+            - text
+          - required:
+            - blob
+          properties:
+            uri:
+              type: string
+            mimeType:
+              type: string
+            text:
+              type: string
+            blob:
+              type: string
+              contentEncoding: base64
+        annotations:
+          $ref: '#/components/schemas/Annotations'
+    Reference:
+      description: A source used to ground the assistant's answer (SPEC.md §11).
+      type: object
+      required:
+      - id
+      - index
+      - kind
+      - title
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        index:
+          description: 1-based citation number. Matches `[n]` markers in message text. Unique within a message.
+          type: integer
+          minimum: 1
+        kind:
+          type: string
+          enum:
+          - document
+          - web
+          - database
+          - tool
+          - other
+        title:
+          type: string
+        url:
+          type: string
+          format: uri-reference
+        snippet:
+          type: string
+          maxLength: 4000
+        mimeType:
+          type: string
+        location:
+          type: object
+          properties:
+            page:
+              type: integer
+              minimum: 1
+            pageEnd:
+              type: integer
+              minimum: 1
+            section:
+              type: string
+            lineStart:
+              type: integer
+              minimum: 1
+            lineEnd:
+              type: integer
+              minimum: 1
+            timestampMs:
+              type: integer
+              minimum: 0
+        score:
+          type: number
+          minimum: 0
+          maximum: 1
+        sourceId:
+          description: Knowledge base / collection id.
+          type: string
+        toolCallId:
+          description: Set when the reference came from a tool call.
+          $ref: '#/components/schemas/Id'
+        cited:
+          description: True if the final text contains a marker for this reference.
+          type: boolean
+        metadata:
+          type: object
+    RunFinishReason:
+      type: string
+      enum:
+      - stop
+      - cancelled
+      - awaiting_approval
+      - needs_continue
+      - length
+      - content_filter
+      - auth_required
+    RunStartedEvent:
+      allOf:
+      - $ref: '#/components/schemas/Envelope'
+      - type: object
+        required:
+        - type
+        - userMessageId
+        - modelId
+        properties:
+          type:
+            const: run.started
+          userMessageId:
+            description: Id of the persisted user message that triggered the run. For resumed runs, the original
+              user message.
+            $ref: '#/components/schemas/Id'
+          parentRunId:
+            description: Set when this run resumes a previous run.
+            $ref: '#/components/schemas/Id'
+          checkpointId:
+            description: Checkpoint the run resumed from.
+            $ref: '#/components/schemas/Id'
+          modelId:
+            description: Id of the model this run uses, as listed by GET /models. A resumed run keeps its
+              parent run's model.
+            type: string
+            minLength: 1
+            maxLength: 256
+    RunCompletedEvent:
+      allOf:
+      - $ref: '#/components/schemas/Envelope'
+      - type: object
+        required:
+        - type
+        - finishReason
+        properties:
+          type:
+            const: run.completed
+          finishReason:
+            $ref: '#/components/schemas/RunFinishReason'
+          usage:
+            $ref: '#/components/schemas/Usage'
+          pendingApprovalIds:
+            type: array
+            items:
+              $ref: '#/components/schemas/Id'
+            minItems: 1
+          checkpointId:
+            $ref: '#/components/schemas/Id'
+        if:
+          properties:
+            finishReason:
+              const: awaiting_approval
+        then:
+          required:
+          - pendingApprovalIds
+          - checkpointId
+          properties:
+            pendingApprovalIds:
+              type: array
+              items:
+                $ref: '#/components/schemas/Id'
+            checkpointId:
+              type: string
+    RunErrorEvent:
+      allOf:
+      - $ref: '#/components/schemas/Envelope'
+      - type: object
+        required:
+        - type
+        - error
+        properties:
+          type:
+            const: run.error
+          error:
+            $ref: '#/components/schemas/Error'
+          usage:
+            $ref: '#/components/schemas/Usage'
+          checkpointId:
+            $ref: '#/components/schemas/Id'
+    MessageStartedEvent:
+      allOf:
+      - $ref: '#/components/schemas/Envelope'
+      - type: object
+        required:
+        - type
+        - messageId
+        - role
+        properties:
+          type:
+            const: message.started
+          messageId:
+            $ref: '#/components/schemas/Id'
+          role:
+            const: assistant
+          format:
+            type: string
+            enum:
+            - markdown
+            - text
+            description: Absent means `"markdown"`.
+    MessageDeltaEvent:
+      allOf:
+      - $ref: '#/components/schemas/Envelope'
+      - type: object
+        required:
+        - type
+        - messageId
+        - delta
+        properties:
+          type:
+            const: message.delta
+          messageId:
+            $ref: '#/components/schemas/Id'
+          delta:
+            type: string
+            minLength: 1
+    MessageCompletedEvent:
+      allOf:
+      - $ref: '#/components/schemas/Envelope'
+      - type: object
+        required:
+        - type
+        - messageId
+        - finishReason
+        properties:
+          type:
+            const: message.completed
+          messageId:
+            $ref: '#/components/schemas/Id'
+          finishReason:
+            type: string
+            enum:
+            - stop
+            - tool_calls
+            - length
+            - cancelled
+            - content_filter
+          content:
+            description: OPTIONAL full final text. If present, clients SHOULD replace the accumulated deltas
+              with it.
+            type: string
+    ReasoningStartedEvent:
+      allOf:
+      - $ref: '#/components/schemas/Envelope'
+      - type: object
+        required:
+        - type
+        - reasoningId
+        - messageId
+        properties:
+          type:
+            const: reasoning.started
+          reasoningId:
+            $ref: '#/components/schemas/Id'
+          messageId:
+            description: Assistant message this reasoning belongs to.
+            $ref: '#/components/schemas/Id'
+    ReasoningDeltaEvent:
+      allOf:
+      - $ref: '#/components/schemas/Envelope'
+      - type: object
+        required:
+        - type
+        - reasoningId
+        - delta
+        properties:
+          type:
+            const: reasoning.delta
+          reasoningId:
+            $ref: '#/components/schemas/Id'
+          delta:
+            type: string
+            minLength: 1
+    ReasoningCompletedEvent:
+      allOf:
+      - $ref: '#/components/schemas/Envelope'
+      - type: object
+        required:
+        - type
+        - reasoningId
+        properties:
+          type:
+            const: reasoning.completed
+          reasoningId:
+            $ref: '#/components/schemas/Id'
+          redacted:
+            description: True if the provider withheld reasoning text.
+            type: boolean
+    ToolStartedEvent:
+      allOf:
+      - $ref: '#/components/schemas/Envelope'
+      - type: object
+        required:
+        - type
+        - toolCallId
+        - server
+        - tool
+        - args
+        - permission
+        properties:
+          type:
+            const: tool.started
+          toolCallId:
+            $ref: '#/components/schemas/Id'
+          messageId:
+            description: Assistant message that requested the call, if any.
+            $ref: '#/components/schemas/Id'
+          server:
+            $ref: '#/components/schemas/ServerRef'
+          tool:
+            description: Tool name as exposed by the MCP server.
+            type: string
+            minLength: 1
+          title:
+            description: Human-friendly tool title.
+            type: string
+          args:
+            description: Arguments after redaction (SPEC.md §10.4).
+            type: object
+          redactedPaths:
+            description: JSON Pointers of fields replaced with "[REDACTED]".
+            type: array
+            items:
+              type: string
+          permission:
+            description: Effective permission that let this call start. `ask` means the user approved it.
+            type: string
+            enum:
+            - allow
+            - ask
+          approvalId:
+            $ref: '#/components/schemas/Id'
+        if:
+          properties:
+            permission:
+              const: ask
+        then:
+          required:
+          - approvalId
+          properties:
+            approvalId:
+              type: string
+    ToolApprovalRequiredEvent:
+      allOf:
+      - $ref: '#/components/schemas/Envelope'
+      - type: object
+        required:
+        - type
+        - approvalId
+        - toolCallId
+        - server
+        - tool
+        - args
+        properties:
+          type:
+            const: tool.approval_required
+          approvalId:
+            $ref: '#/components/schemas/Id'
+          toolCallId:
+            $ref: '#/components/schemas/Id'
+          messageId:
+            $ref: '#/components/schemas/Id'
+          server:
+            $ref: '#/components/schemas/ServerRef'
+          tool:
+            type: string
+            minLength: 1
+          title:
+            type: string
+          description:
+            description: Tool description shown to the user.
+            type: string
+          args:
+            type: object
+          redactedPaths:
+            type: array
+            items:
+              type: string
+          hints:
+            description: MCP tool annotations. Informational only, MUST NOT be trusted for security decisions.
+            type: object
+            properties:
+              readOnlyHint:
+                type: boolean
+              destructiveHint:
+                type: boolean
+              idempotentHint:
+                type: boolean
+              openWorldHint:
+                type: boolean
+          reason:
+            type: string
+            enum:
+            - policy_ask
+            - tool_changed
+            - new_tool
+            - elevated_risk
+          allowedScopes:
+            description: Scopes the client may offer for this decision.
+            type: array
+            items:
+              type: string
+              enum:
+              - once
+              - conversation
+              - always
+            minItems: 1
+          expiresAt:
+            type: string
+            format: date-time
+    ToolApprovalResolvedEvent:
+      allOf:
+      - $ref: '#/components/schemas/Envelope'
+      - type: object
+        required:
+        - type
+        - approvalId
+        - toolCallId
+        - decision
+        properties:
+          type:
+            const: tool.approval_resolved
+          approvalId:
+            $ref: '#/components/schemas/Id'
+          toolCallId:
+            $ref: '#/components/schemas/Id'
+          decision:
+            type: string
+            enum:
+            - approved
+            - denied
+            - expired
+            - cancelled
+          scope:
+            type: string
+            enum:
+            - once
+            - conversation
+            - always
+          decidedBy:
+            description: User id of the approver.
+            type: string
+    ToolProgressEvent:
+      allOf:
+      - $ref: '#/components/schemas/Envelope'
+      - type: object
+        required:
+        - type
+        - toolCallId
+        - progress
+        properties:
+          type:
+            const: tool.progress
+          toolCallId:
+            $ref: '#/components/schemas/Id'
+          progress:
+            type: number
+            minimum: 0
+          total:
+            type: number
+            minimum: 0
+          message:
+            type: string
+    ToolCompletedEvent:
+      allOf:
+      - $ref: '#/components/schemas/Envelope'
+      - type: object
+        required:
+        - type
+        - toolCallId
+        - status
+        - durationMs
+        properties:
+          type:
+            const: tool.completed
+          toolCallId:
+            $ref: '#/components/schemas/Id'
+          status:
+            description: '`success`: server returned a result with isError=false. `error`: server returned
+              isError=true or a protocol error. `denied`: user or policy denied. `cancelled`: run cancelled
+              while the call was in flight. `timeout`: host timeout elapsed.'
+            type: string
+            enum:
+            - success
+            - error
+            - denied
+            - cancelled
+            - timeout
+          isError:
+            type: boolean
+          content:
+            type: array
+            items:
+              $ref: '#/components/schemas/ContentBlock'
+          structuredContent:
+            type: object
+          truncated:
+            type: boolean
+            description: Absent means `false`.
+          originalSizeBytes:
+            type: integer
+            minimum: 0
+          fullResultUrl:
+            description: Host URL returning the complete, redacted result. REQUIRED when truncated=true.
+            type: string
+            format: uri-reference
+          redactedPaths:
+            type: array
+            items:
+              type: string
+          mayHavePartiallyRun:
+            description: True when status=cancelled|timeout and the server may have applied side effects.
+            type: boolean
+          error:
+            $ref: '#/components/schemas/Error'
+          durationMs:
+            type: integer
+            minimum: 0
+        allOf:
+        - if:
+            properties:
+              truncated:
+                const: true
+            required:
+            - truncated
+          then:
+            required:
+            - fullResultUrl
+            properties:
+              fullResultUrl:
+                type: string
+        - if:
+            properties:
+              status:
+                const: success
+          then:
+            required:
+            - content
+            properties:
+              content:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ContentBlock'
+    ReferencesAddedEvent:
+      allOf:
+      - $ref: '#/components/schemas/Envelope'
+      - type: object
+        required:
+        - type
+        - messageId
+        - references
+        properties:
+          type:
+            const: references.added
+          messageId:
+            $ref: '#/components/schemas/Id'
+          references:
+            type: array
+            items:
+              $ref: '#/components/schemas/Reference'
+            minItems: 1
+    ConversationUpdatedEvent:
+      allOf:
+      - $ref: '#/components/schemas/Envelope'
+      - type: object
+        required:
+        - type
+        - changes
+        properties:
+          type:
+            const: conversation.updated
+          changes:
+            type: object
+            minProperties: 1
+            properties:
+              title:
+                type: string
+                minLength: 1
+                maxLength: 200
+              titleSource:
+                type: string
+                enum:
+                - generated
+                - user
+    AuthRequiredEvent:
+      allOf:
+      - $ref: '#/components/schemas/Envelope'
+      - type: object
+        required:
+        - type
+        - server
+        - reason
+        properties:
+          type:
+            const: auth.required
+          server:
+            $ref: '#/components/schemas/ServerRef'
+          reason:
+            type: string
+            enum:
+            - not_connected
+            - refresh_failed
+            - revoked
+            - insufficient_scope
+          connectUrl:
+            description: Host endpoint that starts the OAuth/OIDC flow for this user and server.
+            type: string
+            format: uri-reference
+          requiredScopes:
+            type: array
+            items:
+              type: string
+    SuggestionsEvent:
+      allOf:
+      - $ref: '#/components/schemas/Envelope'
+      - type: object
+        required:
+        - type
+        - messageId
+        - items
+        properties:
+          type:
+            const: suggestions
+          messageId:
+            $ref: '#/components/schemas/Id'
+          items:
+            type: array
+            minItems: 1
+            maxItems: 10
+            items:
+              type: string
+              minLength: 1
+              maxLength: 500
+    CheckpointSavedEvent:
+      allOf:
+      - $ref: '#/components/schemas/Envelope'
+      - type: object
+        required:
+        - type
+        - checkpointId
+        properties:
+          type:
+            const: checkpoint.saved
+          checkpointId:
+            $ref: '#/components/schemas/Id'
+    PingEvent:
+      allOf:
+      - $ref: '#/components/schemas/Envelope'
+      - type: object
+        properties:
+          type:
+            const: ping
+        required:
+        - type
+    CustomEvent:
+      allOf:
+      - $ref: '#/components/schemas/Envelope'
+      - type: object
+        required:
+        - type
+        - name
+        - value
+        properties:
+          type:
+            const: custom
+          name:
+            description: Namespaced name, e.g. `acme.chart`.
+            type: string
+            pattern: ^[a-z0-9-]+(\.[a-zA-Z0-9_-]+)+$
+          value: {}
+    # END GENERATED: event schemas
+
+    RunEventList:
+      type: object
+      required: [data, complete]
+      properties:
+        data:
+          type: array
+          description: Events in `seq` order.
+          items: { $ref: '#/components/schemas/ChpEvent' }
+        complete:
+          type: boolean
+          description: True if the terminal event is included.
+
+    Timestamp:
+      type: string
+      format: date-time
+      description: RFC 3339, UTC.
+
+    Metadata:
+      type: object
+      description: Application-defined data. Keys MUST be namespaced (e.g. `acme.workspace`).
+      propertyNames: { pattern: '^[a-z0-9-]+(\.[a-zA-Z0-9_-]+)+$' }
+
+    Problem:
+      type: object
+      description: RFC 9457 Problem Details with CHP extensions (§12.1). Additional members are allowed.
+      required: [type, title, status, code, retryable]
+      properties:
+        type: { type: string, format: uri-reference }
+        title: { type: string }
+        status: { type: integer, minimum: 400, maximum: 599 }
+        detail: { type: string }
+        instance: { type: string, format: uri-reference }
+        code:
+          type: string
+          pattern: '^([a-z][a-z0-9_]*|[a-z0-9-]+(\.[a-z0-9_-]+)+)$'
+          description: Standard code from §12.2 or a namespaced custom code.
+        retryable: { type: boolean }
+        retryAfterMs: { type: integer, minimum: 0 }
+        pendingApprovalIds:
+          type: array
+          description: Present with `approvals_pending`.
+          items: { $ref: '#/components/schemas/Id' }
+        activeRunId:
+          description: Present with `run_in_progress`.
+          $ref: '#/components/schemas/Id'
+        errors:
+          type: array
+          description: Field-level validation errors.
+          items:
+            type: object
+            required: [pointer, detail]
+            properties:
+              pointer: { type: string, description: JSON Pointer into the request body. }
+              detail: { type: string }
+
+    PageInfo:
+      type: object
+      required: [nextCursor, hasMore]
+      properties:
+        nextCursor: { type: [string, 'null'] }
+        hasMore: { type: boolean }
+
+    # ── Models ──
+    Model:
+      type: object
+      required: [id, name, provider, default, available]
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 256
+          description: Stable id to send as `modelId`. Host-defined; Clients MUST NOT parse it.
+        name: { type: string, description: Display name for the model picker. }
+        provider: { type: string, description: 'Who provides or hosts the model, for display (e.g. "OpenAI", "Meta · self-hosted").' }
+        description: { type: string, maxLength: 200 }
+        default: { type: boolean, description: True for exactly one model in the list. }
+        available:
+          type: boolean
+          description: False when the model is listed but cannot be used now (e.g. provider outage, quota). Clients SHOULD show it disabled.
+        contextWindow: { type: integer, minimum: 1, description: Maximum input tokens. }
+        supports:
+          type: object
+          description: What the model can do. Absent members mean unknown.
+          properties:
+            tools: { type: boolean, description: Can call MCP tools. }
+            vision: { type: boolean, description: Accepts image attachments. }
+            reasoning: { type: boolean, description: Honors `options.reasoning`. }
+        metadata: { $ref: '#/components/schemas/Metadata' }
+
+    ModelList:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/Model' }
+
+    # ── Capabilities ──
+    Capabilities:
+      type: object
+      required: [chpVersion, profiles, capabilities]
+      properties:
+        chpVersion: { type: string, pattern: '^1\.[0-9]+$' }
+        host:
+          type: object
+          properties:
+            name: { type: string }
+            version: { type: string }
+        profiles:
+          type: array
+          items: { type: string, enum: [core, mcp-host, consent, extended] }
+          minItems: 1
+        capabilities:
+          type: object
+          properties:
+            reasoning: { type: boolean }
+            suggestions: { type: boolean }
+            streamResume: { type: boolean }
+            feedback: { type: boolean }
+            continue: { type: boolean }
+            approvalScopes:
+              type: array
+              items: { type: string, enum: [once, conversation, always] }
+            attachments:
+              type: object
+              properties:
+                maxBytes: { type: integer, minimum: 0 }
+                mimeTypes: { type: array, items: { type: string } }
+        limits:
+          type: object
+          properties:
+            toolResultStreamBytes: { type: integer, minimum: 0 }
+            approvalTtlSeconds: { type: integer, minimum: 0 }
+            maxMessageChars: { type: integer, minimum: 0 }
+
+    # ── Conversations ──
+    Conversation:
+      type: object
+      required: [id, title, createdAt, updatedAt, status]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        title: { type: [string, 'null'], maxLength: 200 }
+        titleSource: { type: string, enum: [generated, user] }
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
+        updatedAt: { $ref: '#/components/schemas/Timestamp' }
+        lastMessagePreview: { type: string, maxLength: 200 }
+        status: { type: string, enum: [idle, running, awaiting_approval] }
+        activeRunId: { $ref: '#/components/schemas/Id' }
+        modelId:
+          type: [string, 'null']
+          description: Model of the most recent run, so the Client can preselect it in the picker. `null` before the first run.
+        pendingApprovalIds:
+          type: array
+          items: { $ref: '#/components/schemas/Id' }
+        metadata: { $ref: '#/components/schemas/Metadata' }
+
+    ConversationList:
+      allOf:
+        - $ref: '#/components/schemas/PageInfo'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              type: array
+              items: { $ref: '#/components/schemas/Conversation' }
+
+    CreateConversationRequest:
+      type: object
+      properties:
+        title: { type: [string, 'null'], minLength: 1, maxLength: 200 }
+        metadata: { $ref: '#/components/schemas/Metadata' }
+
+    UpdateConversationRequest:
+      type: object
+      minProperties: 1
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        metadata: { $ref: '#/components/schemas/Metadata' }
+
+    # ── Messages ──
+    Message:
+      type: object
+      required: [id, conversationId, role, status, parts, createdAt]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        conversationId: { $ref: '#/components/schemas/Id' }
+        role: { type: string, enum: [user, assistant] }
+        status: { type: string, enum: [completed, in_progress, cancelled, error, awaiting_approval] }
+        clientMessageId: { type: string }
+        parts:
+          type: array
+          items: { $ref: '#/components/schemas/MessagePart' }
+        references:
+          type: array
+          items: { $ref: '#/components/schemas/Reference' }
+        attachments:
+          type: array
+          items: { $ref: '#/components/schemas/Attachment' }
+        runId: { $ref: '#/components/schemas/Id' }
+        feedback: { $ref: '#/components/schemas/Feedback' }
+        error: { $ref: '#/components/schemas/Error' }
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
+
+    MessageList:
+      allOf:
+        - $ref: '#/components/schemas/PageInfo'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              type: array
+              items: { $ref: '#/components/schemas/Message' }
+
+    MessagePart:
+      oneOf:
+        - $ref: '#/components/schemas/TextPart'
+        - $ref: '#/components/schemas/ReasoningPart'
+        - $ref: '#/components/schemas/ToolCallPart'
+      discriminator:
+        propertyName: type
+        mapping:
+          text: '#/components/schemas/TextPart'
+          reasoning: '#/components/schemas/ReasoningPart'
+          tool_call: '#/components/schemas/ToolCallPart'
+
+    TextPart:
+      type: object
+      required: [type, text]
+      properties:
+        type: { const: text }
+        text: { type: string, description: 'Markdown. Assistant text MAY contain `[n]` citation markers (§11.3).' }
+
+    ReasoningPart:
+      type: object
+      required: [type]
+      properties:
+        type: { const: reasoning }
+        text: { type: string }
+        redacted: { type: boolean }
+
+    ToolCallPart:
+      type: object
+      required: [type, toolCall]
+      properties:
+        type: { const: tool_call }
+        toolCall: { $ref: '#/components/schemas/ToolCall' }
+
+    ToolCall:
+      type: object
+      required: [id, server, tool, args, status]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        server: { $ref: '#/components/schemas/ServerRef' }
+        tool: { type: string }
+        title: { type: string }
+        args: { type: object, description: Redacted arguments (§10.4). }
+        redactedPaths: { type: array, items: { type: string } }
+        status: { type: string, enum: [pending_approval, running, success, error, denied, cancelled, timeout] }
+        permission: { type: string, enum: [allow, ask] }
+        approval:
+          type: object
+          required: [id]
+          properties:
+            id: { $ref: '#/components/schemas/Id' }
+            decision: { type: string, enum: [pending, approved, denied, expired, cancelled] }
+            scope: { type: string, enum: [once, conversation, always] }
+            decidedBy: { type: string }
+            decidedAt: { $ref: '#/components/schemas/Timestamp' }
+        result: { $ref: '#/components/schemas/ToolResult' }
+        mayHavePartiallyRun: { type: boolean }
+        startedAt: { $ref: '#/components/schemas/Timestamp' }
+        completedAt: { $ref: '#/components/schemas/Timestamp' }
+        durationMs: { type: integer, minimum: 0 }
+
+    ToolResult:
+      type: object
+      properties:
+        isError: { type: boolean }
+        content:
+          type: array
+          items: { $ref: '#/components/schemas/ContentBlock' }
+        structuredContent: { type: object }
+        truncated: { type: boolean, description: Absent means `false`. }
+        originalSizeBytes: { type: integer, minimum: 0 }
+        fullResultUrl: { type: string, format: uri-reference }
+        redactedPaths: { type: array, items: { type: string } }
+
+    Attachment:
+      type: object
+      required: [id, name, mimeType, size]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        name: { type: string }
+        mimeType: { type: string }
+        size: { type: integer, minimum: 0 }
+        url: { type: string, format: uri-reference }
+
+    SendMessageRequest:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: object
+          required: [parts]
+          properties:
+            clientMessageId: { type: string, maxLength: 256 }
+            parts:
+              type: array
+              minItems: 1
+              items: { $ref: '#/components/schemas/TextPart' }
+              description: Version 1.0 requires `text` parts only.
+            attachmentIds:
+              type: array
+              items: { $ref: '#/components/schemas/Id' }
+        options:
+          type: object
+          properties:
+            modelId:
+              type: string
+              minLength: 1
+              maxLength: 256
+              description: 'Id of a model from `GET /models`. Absent means the conversation''s last model, or else the default model. An unknown or unavailable id fails with `422 model_not_available`.'
+            knowledgeBaseIds:
+              type: [array, 'null']
+              items: { type: string }
+            serverIds:
+              type: [array, 'null']
+              items: { $ref: '#/components/schemas/Id' }
+            reasoning: { type: string, enum: [auto, on, off], description: Absent means `auto`. Hosts MAY ignore. }
+        denyPendingApprovals:
+          type: boolean
+          description: Absent means `false`. Deny all pending approvals of the conversation before processing this message (§9.5.4).
+        metadata: { $ref: '#/components/schemas/Metadata' }
+
+    # ── Runs ──
+    Run:
+      type: object
+      required: [id, conversationId, modelId, status, startedAt]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        conversationId: { $ref: '#/components/schemas/Id' }
+        modelId: { type: string, description: 'Model this run uses. A resumed run keeps its parent''s model.' }
+        parentRunId: { oneOf: [ { $ref: '#/components/schemas/Id' }, { type: 'null' } ] }
+        status: { type: string, enum: [running, completed, error, cancelled, awaiting_approval] }
+        finishReason: { $ref: '#/components/schemas/RunFinishReason' }
+        error: { $ref: '#/components/schemas/Error' }
+        usage: { $ref: '#/components/schemas/Usage' }
+        pendingApprovalIds:
+          type: array
+          items: { $ref: '#/components/schemas/Id' }
+        startedAt: { $ref: '#/components/schemas/Timestamp' }
+        completedAt: { $ref: '#/components/schemas/Timestamp' }
+
+    # ── Approvals ──
+    Approval:
+      type: object
+      required: [id, toolCallId, runId, conversationId, server, tool, args, status, allowedScopes, createdAt]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        toolCallId: { $ref: '#/components/schemas/Id' }
+        runId: { $ref: '#/components/schemas/Id' }
+        conversationId: { $ref: '#/components/schemas/Id' }
+        server: { $ref: '#/components/schemas/ServerRef' }
+        tool: { type: string }
+        title: { type: string }
+        description: { type: string }
+        args: { type: object }
+        redactedPaths: { type: array, items: { type: string } }
+        hints: { type: object }
+        reason: { type: string, enum: [policy_ask, tool_changed, new_tool, elevated_risk] }
+        allowedScopes:
+          type: array
+          minItems: 1
+          items: { type: string, enum: [once, conversation, always] }
+        status: { type: string, enum: [pending, approved, denied, expired, cancelled] }
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
+        expiresAt: { $ref: '#/components/schemas/Timestamp' }
+        decidedAt: { $ref: '#/components/schemas/Timestamp' }
+        decidedBy: { type: string }
+
+    SubmitApprovalsRequest:
+      type: object
+      required: [decisions]
+      properties:
+        decisions:
+          type: array
+          minItems: 1
+          description: MUST include every pending approval of the run (§9.5.2).
+          items:
+            type: object
+            required: [approvalId, decision]
+            properties:
+              approvalId: { $ref: '#/components/schemas/Id' }
+              decision: { type: string, enum: [approve, deny] }
+              scope:
+                type: string
+                enum: [once, conversation, always]
+                description: Absent means `once`. Used only with `approve`, and MUST be one of the approval's `allowedScopes`. Hosts MUST ignore it with `deny`.
+
+    # ── MCP ──
+    McpServer:
+      type: object
+      required: [id, name, transport, auth, health, defaultPermission, scope]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        name: { type: string }
+        description: { type: string }
+        url: { type: string, format: uri, description: Present for remote transports. }
+        transport:
+          type: string
+          description: '`streamable_http`, `stdio`, or a namespaced value.'
+          pattern: '^(streamable_http|stdio|[a-z0-9-]+(\.[a-z0-9_-]+)+)$'
+        auth:
+          type: object
+          required: [type, status]
+          properties:
+            type: { type: string, enum: [none, oauth, api_key] }
+            status: { type: string, enum: [connected, not_connected, expired, error] }
+            scopes: { type: array, items: { type: string } }
+            expiresAt: { $ref: '#/components/schemas/Timestamp' }
+        health: { type: string, enum: [online, offline, error, unknown] }
+        defaultPermission: { $ref: '#/components/schemas/PermissionMode' }
+        permissionLocked: { type: boolean }
+        toolCount: { type: integer, minimum: 0 }
+        scope: { type: string, enum: [organization, user] }
+        metadata: { $ref: '#/components/schemas/Metadata' }
+
+    CreateMcpServerRequest:
+      type: object
+      required: [name, transport]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        description: { type: string, maxLength: 1000 }
+        url: { type: string, format: uri }
+        transport:
+          type: string
+          pattern: '^(streamable_http|stdio|[a-z0-9-]+(\.[a-z0-9_-]+)+)$'
+        auth:
+          type: object
+          required: [type]
+          properties:
+            type: { type: string, enum: [none, oauth, api_key] }
+            scopes: { type: array, items: { type: string } }
+            apiKey:
+              type: string
+              writeOnly: true
+              description: For `api_key` only. Stored encrypted; never returned.
+        defaultPermission: { $ref: '#/components/schemas/PermissionMode' }
+        permissionLocked: { type: boolean }
+        scope: { type: string, enum: [organization, user], description: Absent means `user`. }
+        metadata: { $ref: '#/components/schemas/Metadata' }
+
+    UpdateMcpServerRequest:
+      type: object
+      minProperties: 1
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        description: { type: string, maxLength: 1000 }
+        defaultPermission: { $ref: '#/components/schemas/PermissionMode' }
+        permissionLocked: { type: boolean }
+        metadata: { $ref: '#/components/schemas/Metadata' }
+
+    Tool:
+      type: object
+      required: [server, name, inputSchema, permission, fingerprint]
+      properties:
+        server: { $ref: '#/components/schemas/ServerRef' }
+        name: { type: string, pattern: '^[A-Za-z0-9_.-]{1,128}$' }
+        title: { type: string }
+        description: { type: string }
+        inputSchema: { type: object }
+        outputSchema: { type: object }
+        annotations:
+          type: object
+          description: MCP tool annotations. Untrusted; MUST NOT relax permissions (§9.4.5).
+          properties:
+            title: { type: string }
+            readOnlyHint: { type: boolean }
+            destructiveHint: { type: boolean }
+            idempotentHint: { type: boolean }
+            openWorldHint: { type: boolean }
+        permission:
+          type: object
+          required: [mode, source, locked]
+          properties:
+            mode: { $ref: '#/components/schemas/PermissionMode' }
+            source: { type: string, enum: [org_lock, tool_override, user_server_default, org_server_default, host_default] }
+            locked: { type: boolean }
+        fingerprint: { type: string, pattern: '^sha256:[0-9a-f]{64}$' }
+        changedSinceApproval: { type: boolean }
+
+    ToolList:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Tool' }
+
+    SetPermissionRequest:
+      type: object
+      required: [mode]
+      properties:
+        mode: { $ref: '#/components/schemas/PermissionMode' }
+
+    # ── Feedback ──
+    FeedbackReason:
+      type: string
+      pattern: '^(incorrect|incomplete|not_helpful|harmful|missing_citation|wrong_tool|too_slow|other|[a-z0-9-]+(\.[a-z0-9_-]+)+)$'
+
+    FeedbackRequest:
+      type: object
+      required: [rating]
+      properties:
+        rating: { type: string, enum: [up, down] }
+        reasons:
+          type: array
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/FeedbackReason' }
+        comment: { type: string, maxLength: 4000 }
+
+    Feedback:
+      type: object
+      required: [messageId, rating, createdAt, updatedAt]
+      properties:
+        messageId: { $ref: '#/components/schemas/Id' }
+        rating: { type: string, enum: [up, down] }
+        reasons:
+          type: array
+          items: { $ref: '#/components/schemas/FeedbackReason' }
+        comment: { type: string, maxLength: 4000 }
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
+        updatedAt: { $ref: '#/components/schemas/Timestamp' }
+
+  examples:
+    Capabilities:
+      value:
+        chpVersion: '1.0'
+        host: { name: acme-assistant, version: 4.2.0 }
+        profiles: [core, mcp-host, consent]
+        capabilities:
+          reasoning: true
+          suggestions: true
+          streamResume: false
+          feedback: true
+          continue: true
+          approvalScopes: [once, conversation, always]
+          attachments: { maxBytes: 20971520, mimeTypes: [application/pdf, image/png] }
+        limits: { toolResultStreamBytes: 32768, approvalTtlSeconds: 86400 }
+
+    ModelList:
+      value:
+        data:
+          - { id: gpt-4o, name: GPT-4o, provider: OpenAI, default: true, available: true, contextWindow: 128000, supports: { tools: true, vision: true, reasoning: false } }
+          - { id: claude-sonnet-4-5, name: Claude Sonnet 4.5, provider: Anthropic, default: false, available: true, contextWindow: 200000, supports: { tools: true, vision: true, reasoning: true } }
+          - { id: gemini-2-5-pro, name: Gemini 2.5 Pro, provider: Google, default: false, available: true, supports: { tools: true, vision: true } }
+          - { id: llama-3-3-70b, name: Llama 3.3 70B, provider: Meta · self-hosted, default: false, available: false, supports: { tools: true, vision: false } }
+
+    ConversationNew:
+      value:
+        id: conv_91A
+        title: null
+        createdAt: '2026-12-19T11:57:58.000Z'
+        updatedAt: '2026-12-19T11:57:58.000Z'
+        status: idle
+
+    Conversation:
+      value:
+        id: conv_91A
+        title: EU refund policy
+        titleSource: generated
+        createdAt: '2026-12-19T11:57:58.000Z'
+        updatedAt: '2026-12-19T11:58:06.000Z'
+        lastMessagePreview: EU customers can return goods within 30 days…
+        status: idle
+        modelId: gpt-4o
+
+    ConversationList:
+      value:
+        data:
+          - id: conv_91A
+            title: EU refund policy
+            titleSource: generated
+            createdAt: '2026-12-19T11:57:58.000Z'
+            updatedAt: '2026-12-19T11:58:06.000Z'
+            lastMessagePreview: EU customers can return goods within 30 days…
+            status: idle
+          - id: conv_80F
+            title: Q4 ticket backlog
+            titleSource: user
+            createdAt: '2026-12-18T09:12:00.000Z'
+            updatedAt: '2026-12-18T09:30:41.000Z'
+            status: awaiting_approval
+            pendingApprovalIds: [apr_77]
+        nextCursor: eyJ0IjoiMjAyNi0xMi0xOFQwOToxMjowMFoifQ
+        hasMore: true
+
+    MessageList:
+      value:
+        data:
+          - id: msg_u1
+            conversationId: conv_91A
+            role: user
+            status: completed
+            parts:
+              - { type: text, text: 'What is our refund policy for EU orders?' }
+            createdAt: '2026-12-19T11:58:00.000Z'
+          - id: msg_a1
+            conversationId: conv_91A
+            role: assistant
+            status: completed
+            runId: run_7Q2
+            parts:
+              - type: tool_call
+                toolCall:
+                  id: tc_1
+                  server: { id: srv_kb, name: Knowledge Base }
+                  tool: search_documents
+                  args: { query: EU refund policy, topK: 5 }
+                  status: success
+                  permission: allow
+                  result:
+                    isError: false
+                    content:
+                      - { type: text, text: '3 results: Refund Policy 2026.pdf (p.4), Returns FAQ, EU Consumer Terms' }
+                    truncated: false
+                  durationMs: 760
+              - type: text
+                text: EU customers can return goods within **30 days** of delivery for a full refund [1].
+            references:
+              - id: ref_1
+                index: 1
+                kind: document
+                title: Refund Policy 2026.pdf
+                url: https://app.example.com/docs/d_88?page=4
+                snippet: Customers in the EU may return goods within 30 days of delivery…
+                location: { page: 4 }
+                score: 0.91
+                sourceId: kb_policies
+                toolCallId: tc_1
+                cited: true
+            feedback:
+              messageId: msg_a1
+              rating: up
+              createdAt: '2026-12-19T11:59:00.000Z'
+              updatedAt: '2026-12-19T11:59:00.000Z'
+            createdAt: '2026-12-19T11:58:01.300Z'
+        nextCursor: null
+        hasMore: false
+
+    SendMessageRequest:
+      value:
+        message:
+          clientMessageId: c-5521
+          parts:
+            - { type: text, text: 'What is our refund policy for EU orders?' }
+          attachmentIds: []
+        options:
+          modelId: gpt-4o
+          knowledgeBaseIds: [kb_policies]
+          serverIds: null
+          reasoning: auto
+        denyPendingApprovals: false
+
+    Run:
+      value:
+        id: run_7Q2
+        conversationId: conv_91A
+        modelId: gpt-4o
+        parentRunId: null
+        status: completed
+        finishReason: stop
+        usage: { modelId: gpt-4o, inputTokens: 3120, outputTokens: 58, toolCalls: 1 }
+        startedAt: '2026-12-19T11:58:00.010Z'
+        completedAt: '2026-12-19T11:58:02.320Z'
+
+    ToolList:
+      value:
+        data:
+          - server: { id: srv_crm, name: CRM }
+            name: get_orders
+            title: Get orders
+            description: Return orders for a customer.
+            inputSchema:
+              type: object
+              properties: { customerId: { type: string } }
+              required: [customerId]
+            annotations: { readOnlyHint: true }
+            permission: { mode: allow, source: tool_override, locked: false }
+            fingerprint: sha256:5b1f0c3e8a9d2b7c4f6e1a0d9c8b7a6f5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b
+            changedSinceApproval: false
+          - server: { id: srv_crm, name: CRM }
+            name: delete_customer
+            title: Delete customer
+            description: Permanently delete a customer record.
+            inputSchema:
+              type: object
+              properties: { customerId: { type: string } }
+            annotations: { destructiveHint: true }
+            permission: { mode: deny, source: org_lock, locked: true }
+            fingerprint: sha256:0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9
+            changedSinceApproval: false

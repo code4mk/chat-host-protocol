@@ -1,0 +1,1474 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://chp.example.org/schema/1.0/chp-events.schema.json",
+  "title": "Chat Host Protocol (CHP) 1.0 - Stream Events",
+  "description": "JSON Schema for every event carried in the `data:` field of a CHP Server-Sent Events stream. Each event is a JSON object with a common envelope and a `type` discriminator. Receivers MUST ignore unknown properties and unknown event types (see SPEC.md §6.6).",
+  "type": "object",
+  "required": [
+    "type"
+  ],
+  "properties": {
+    "type": {
+      "type": "string"
+    }
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/RunStartedEvent"
+    },
+    {
+      "$ref": "#/$defs/RunCompletedEvent"
+    },
+    {
+      "$ref": "#/$defs/RunErrorEvent"
+    },
+    {
+      "$ref": "#/$defs/MessageStartedEvent"
+    },
+    {
+      "$ref": "#/$defs/MessageDeltaEvent"
+    },
+    {
+      "$ref": "#/$defs/MessageCompletedEvent"
+    },
+    {
+      "$ref": "#/$defs/ReasoningStartedEvent"
+    },
+    {
+      "$ref": "#/$defs/ReasoningDeltaEvent"
+    },
+    {
+      "$ref": "#/$defs/ReasoningCompletedEvent"
+    },
+    {
+      "$ref": "#/$defs/ToolStartedEvent"
+    },
+    {
+      "$ref": "#/$defs/ToolApprovalRequiredEvent"
+    },
+    {
+      "$ref": "#/$defs/ToolApprovalResolvedEvent"
+    },
+    {
+      "$ref": "#/$defs/ToolProgressEvent"
+    },
+    {
+      "$ref": "#/$defs/ToolCompletedEvent"
+    },
+    {
+      "$ref": "#/$defs/ReferencesAddedEvent"
+    },
+    {
+      "$ref": "#/$defs/ConversationUpdatedEvent"
+    },
+    {
+      "$ref": "#/$defs/AuthRequiredEvent"
+    },
+    {
+      "$ref": "#/$defs/SuggestionsEvent"
+    },
+    {
+      "$ref": "#/$defs/CheckpointSavedEvent"
+    },
+    {
+      "$ref": "#/$defs/PingEvent"
+    },
+    {
+      "$ref": "#/$defs/CustomEvent"
+    }
+  ],
+  "$defs": {
+    "Id": {
+      "description": "Opaque identifier. Servers choose the format (UUID, ULID, prefixed id, ...). Clients MUST NOT parse it.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "Envelope": {
+      "description": "Fields present on every event (SPEC.md §6.2). Each event definition adds its own required `type` constant.",
+      "type": "object",
+      "required": [
+        "v",
+        "seq",
+        "runId",
+        "conversationId",
+        "ts"
+      ],
+      "properties": {
+        "v": {
+          "description": "Protocol version in MAJOR.MINOR form.",
+          "type": "string",
+          "pattern": "^1\\.[0-9]+$"
+        },
+        "seq": {
+          "description": "Monotonically increasing sequence number within a run, starting at 1, without gaps. Equals the SSE `id:` field.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "runId": {
+          "$ref": "#/$defs/Id"
+        },
+        "conversationId": {
+          "$ref": "#/$defs/Id"
+        },
+        "ts": {
+          "description": "Event creation time, RFC 3339 UTC with millisecond precision.",
+          "type": "string",
+          "format": "date-time"
+        },
+        "traceId": {
+          "description": "Optional W3C trace id (32 lowercase hex chars) for OpenTelemetry correlation.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "extensions": {
+          "description": "Vendor-specific data. Keys MUST be namespaced (e.g. `acme.priority`).",
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-z0-9-]+(\\.[a-zA-Z0-9_-]+)+$"
+          }
+        }
+      }
+    },
+    "Usage": {
+      "type": "object",
+      "properties": {
+        "modelId": {
+          "description": "Id of the model that produced the output, as listed by GET /models.",
+          "type": "string"
+        },
+        "inputTokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "outputTokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reasoningTokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cacheReadTokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cacheWriteTokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "totalTokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "toolCalls": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "durationMs": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "Error": {
+      "type": "object",
+      "required": [
+        "code",
+        "message",
+        "retryable"
+      ],
+      "properties": {
+        "code": {
+          "description": "Stable machine-readable code. Standard codes are listed in SPEC.md §12.2; custom codes MUST be namespaced (`acme.quota_exceeded`).",
+          "type": "string",
+          "pattern": "^([a-z][a-z0-9_]*|[a-z0-9-]+(\\.[a-z0-9_-]+)+)$"
+        },
+        "message": {
+          "description": "Human-readable, safe to show to end users. MUST NOT contain stack traces or secrets.",
+          "type": "string"
+        },
+        "retryable": {
+          "type": "boolean"
+        },
+        "retryAfterMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "details": {
+          "type": "object"
+        }
+      }
+    },
+    "ServerRef": {
+      "description": "Identifies the MCP server that owns a tool. `id` is the host-assigned id from the MCP Host API.",
+      "type": "object",
+      "required": [
+        "id",
+        "name"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "name": {
+          "type": "string"
+        }
+      }
+    },
+    "PermissionMode": {
+      "type": "string",
+      "enum": [
+        "allow",
+        "ask",
+        "deny"
+      ]
+    },
+    "Annotations": {
+      "description": "MCP content annotations.",
+      "type": "object",
+      "properties": {
+        "audience": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "user",
+              "assistant"
+            ]
+          }
+        },
+        "priority": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "lastModified": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "ContentBlock": {
+      "description": "MCP tool result content block, passed through unchanged (SPEC.md §10.2).",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/TextContent"
+        },
+        {
+          "$ref": "#/$defs/ImageContent"
+        },
+        {
+          "$ref": "#/$defs/AudioContent"
+        },
+        {
+          "$ref": "#/$defs/ResourceLinkContent"
+        },
+        {
+          "$ref": "#/$defs/EmbeddedResourceContent"
+        }
+      ]
+    },
+    "TextContent": {
+      "type": "object",
+      "required": [
+        "type",
+        "text"
+      ],
+      "properties": {
+        "type": {
+          "const": "text"
+        },
+        "text": {
+          "type": "string"
+        },
+        "annotations": {
+          "$ref": "#/$defs/Annotations"
+        }
+      }
+    },
+    "ImageContent": {
+      "type": "object",
+      "required": [
+        "type",
+        "mimeType"
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "data"
+          ],
+          "properties": {
+            "data": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "required": [
+            "url"
+          ],
+          "properties": {
+            "url": {
+              "type": "string"
+            }
+          }
+        }
+      ],
+      "properties": {
+        "type": {
+          "const": "image"
+        },
+        "mimeType": {
+          "type": "string",
+          "pattern": "^image/"
+        },
+        "data": {
+          "type": "string",
+          "contentEncoding": "base64"
+        },
+        "url": {
+          "type": "string",
+          "format": "uri-reference",
+          "description": "CHP extension: host MAY replace large `data` with a URL served by the host."
+        },
+        "annotations": {
+          "$ref": "#/$defs/Annotations"
+        }
+      }
+    },
+    "AudioContent": {
+      "type": "object",
+      "required": [
+        "type",
+        "mimeType"
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "data"
+          ],
+          "properties": {
+            "data": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "required": [
+            "url"
+          ],
+          "properties": {
+            "url": {
+              "type": "string"
+            }
+          }
+        }
+      ],
+      "properties": {
+        "type": {
+          "const": "audio"
+        },
+        "mimeType": {
+          "type": "string",
+          "pattern": "^audio/"
+        },
+        "data": {
+          "type": "string",
+          "contentEncoding": "base64"
+        },
+        "url": {
+          "type": "string",
+          "format": "uri-reference"
+        },
+        "annotations": {
+          "$ref": "#/$defs/Annotations"
+        }
+      }
+    },
+    "ResourceLinkContent": {
+      "type": "object",
+      "required": [
+        "type",
+        "uri",
+        "name"
+      ],
+      "properties": {
+        "type": {
+          "const": "resource_link"
+        },
+        "uri": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "mimeType": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "annotations": {
+          "$ref": "#/$defs/Annotations"
+        }
+      }
+    },
+    "EmbeddedResourceContent": {
+      "type": "object",
+      "required": [
+        "type",
+        "resource"
+      ],
+      "properties": {
+        "type": {
+          "const": "resource"
+        },
+        "resource": {
+          "type": "object",
+          "required": [
+            "uri"
+          ],
+          "anyOf": [
+            {
+              "required": [
+                "text"
+              ]
+            },
+            {
+              "required": [
+                "blob"
+              ]
+            }
+          ],
+          "properties": {
+            "uri": {
+              "type": "string"
+            },
+            "mimeType": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
+            "blob": {
+              "type": "string",
+              "contentEncoding": "base64"
+            }
+          }
+        },
+        "annotations": {
+          "$ref": "#/$defs/Annotations"
+        }
+      }
+    },
+    "Reference": {
+      "description": "A source used to ground the assistant's answer (SPEC.md §11).",
+      "type": "object",
+      "required": [
+        "id",
+        "index",
+        "kind",
+        "title"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "index": {
+          "description": "1-based citation number. Matches `[n]` markers in message text. Unique within a message.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "document",
+            "web",
+            "database",
+            "tool",
+            "other"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string",
+          "format": "uri-reference"
+        },
+        "snippet": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "mimeType": {
+          "type": "string"
+        },
+        "location": {
+          "type": "object",
+          "properties": {
+            "page": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "pageEnd": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "section": {
+              "type": "string"
+            },
+            "lineStart": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "lineEnd": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "timestampMs": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "score": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "sourceId": {
+          "description": "Knowledge base / collection id.",
+          "type": "string"
+        },
+        "toolCallId": {
+          "description": "Set when the reference came from a tool call.",
+          "$ref": "#/$defs/Id"
+        },
+        "cited": {
+          "description": "True if the final text contains a marker for this reference.",
+          "type": "boolean"
+        },
+        "metadata": {
+          "type": "object"
+        }
+      }
+    },
+    "RunFinishReason": {
+      "type": "string",
+      "enum": [
+        "stop",
+        "cancelled",
+        "awaiting_approval",
+        "needs_continue",
+        "length",
+        "content_filter",
+        "auth_required"
+      ]
+    },
+    "RunStartedEvent": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/Envelope"
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "userMessageId",
+            "modelId"
+          ],
+          "properties": {
+            "type": {
+              "const": "run.started"
+            },
+            "userMessageId": {
+              "description": "Id of the persisted user message that triggered the run. For resumed runs, the original user message.",
+              "$ref": "#/$defs/Id"
+            },
+            "parentRunId": {
+              "description": "Set when this run resumes a previous run.",
+              "$ref": "#/$defs/Id"
+            },
+            "checkpointId": {
+              "description": "Checkpoint the run resumed from.",
+              "$ref": "#/$defs/Id"
+            },
+            "modelId": {
+              "description": "Id of the model this run uses, as listed by GET /models. A resumed run keeps its parent run's model.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        }
+      ]
+    },
+    "RunCompletedEvent": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/Envelope"
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "finishReason"
+          ],
+          "properties": {
+            "type": {
+              "const": "run.completed"
+            },
+            "finishReason": {
+              "$ref": "#/$defs/RunFinishReason"
+            },
+            "usage": {
+              "$ref": "#/$defs/Usage"
+            },
+            "pendingApprovalIds": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Id"
+              },
+              "minItems": 1
+            },
+            "checkpointId": {
+              "$ref": "#/$defs/Id"
+            }
+          },
+          "if": {
+            "properties": {
+              "finishReason": {
+                "const": "awaiting_approval"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "pendingApprovalIds",
+              "checkpointId"
+            ],
+            "properties": {
+              "pendingApprovalIds": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/Id"
+                }
+              },
+              "checkpointId": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "RunErrorEvent": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/Envelope"
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "error"
+          ],
+          "properties": {
+            "type": {
+              "const": "run.error"
+            },
+            "error": {
+              "$ref": "#/$defs/Error"
+            },
+            "usage": {
+              "$ref": "#/$defs/Usage"
+            },
+            "checkpointId": {
+              "$ref": "#/$defs/Id"
+            }
+          }
+        }
+      ]
+    },
+    "MessageStartedEvent": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/Envelope"
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "messageId",
+            "role"
+          ],
+          "properties": {
+            "type": {
+              "const": "message.started"
+            },
+            "messageId": {
+              "$ref": "#/$defs/Id"
+            },
+            "role": {
+              "const": "assistant"
+            },
+            "format": {
+              "type": "string",
+              "enum": [
+                "markdown",
+                "text"
+              ],
+              "description": "Absent means `\"markdown\"`."
+            }
+          }
+        }
+      ]
+    },
+    "MessageDeltaEvent": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/Envelope"
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "messageId",
+            "delta"
+          ],
+          "properties": {
+            "type": {
+              "const": "message.delta"
+            },
+            "messageId": {
+              "$ref": "#/$defs/Id"
+            },
+            "delta": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      ]
+    },
+    "MessageCompletedEvent": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/Envelope"
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "messageId",
+            "finishReason"
+          ],
+          "properties": {
+            "type": {
+              "const": "message.completed"
+            },
+            "messageId": {
+              "$ref": "#/$defs/Id"
+            },
+            "finishReason": {
+              "type": "string",
+              "enum": [
+                "stop",
+                "tool_calls",
+                "length",
+                "cancelled",
+                "content_filter"
+              ]
+            },
+            "content": {
+              "description": "OPTIONAL full final text. If present, clients SHOULD replace the accumulated deltas with it.",
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "ReasoningStartedEvent": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/Envelope"
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "reasoningId",
+            "messageId"
+          ],
+          "properties": {
+            "type": {
+              "const": "reasoning.started"
+            },
+            "reasoningId": {
+              "$ref": "#/$defs/Id"
+            },
+            "messageId": {
+              "description": "Assistant message this reasoning belongs to.",
+              "$ref": "#/$defs/Id"
+            }
+          }
+        }
+      ]
+    },
+    "ReasoningDeltaEvent": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/Envelope"
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "reasoningId",
+            "delta"
+          ],
+          "properties": {
+            "type": {
+              "const": "reasoning.delta"
+            },
+            "reasoningId": {
+              "$ref": "#/$defs/Id"
+            },
+            "delta": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      ]
+    },
+    "ReasoningCompletedEvent": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/Envelope"
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "reasoningId"
+          ],
+          "properties": {
+            "type": {
+              "const": "reasoning.completed"
+            },
+            "reasoningId": {
+              "$ref": "#/$defs/Id"
+            },
+            "redacted": {
+              "description": "True if the provider withheld reasoning text.",
+              "type": "boolean"
+            }
+          }
+        }
+      ]
+    },
+    "ToolStartedEvent": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/Envelope"
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "toolCallId",
+            "server",
+            "tool",
+            "args",
+            "permission"
+          ],
+          "properties": {
+            "type": {
+              "const": "tool.started"
+            },
+            "toolCallId": {
+              "$ref": "#/$defs/Id"
+            },
+            "messageId": {
+              "description": "Assistant message that requested the call, if any.",
+              "$ref": "#/$defs/Id"
+            },
+            "server": {
+              "$ref": "#/$defs/ServerRef"
+            },
+            "tool": {
+              "description": "Tool name as exposed by the MCP server.",
+              "type": "string",
+              "minLength": 1
+            },
+            "title": {
+              "description": "Human-friendly tool title.",
+              "type": "string"
+            },
+            "args": {
+              "description": "Arguments after redaction (SPEC.md §10.4).",
+              "type": "object"
+            },
+            "redactedPaths": {
+              "description": "JSON Pointers of fields replaced with \"[REDACTED]\".",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "permission": {
+              "description": "Effective permission that let this call start. `ask` means the user approved it.",
+              "type": "string",
+              "enum": [
+                "allow",
+                "ask"
+              ]
+            },
+            "approvalId": {
+              "$ref": "#/$defs/Id"
+            }
+          },
+          "if": {
+            "properties": {
+              "permission": {
+                "const": "ask"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "approvalId"
+            ],
+            "properties": {
+              "approvalId": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "ToolApprovalRequiredEvent": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/Envelope"
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "approvalId",
+            "toolCallId",
+            "server",
+            "tool",
+            "args"
+          ],
+          "properties": {
+            "type": {
+              "const": "tool.approval_required"
+            },
+            "approvalId": {
+              "$ref": "#/$defs/Id"
+            },
+            "toolCallId": {
+              "$ref": "#/$defs/Id"
+            },
+            "messageId": {
+              "$ref": "#/$defs/Id"
+            },
+            "server": {
+              "$ref": "#/$defs/ServerRef"
+            },
+            "tool": {
+              "type": "string",
+              "minLength": 1
+            },
+            "title": {
+              "type": "string"
+            },
+            "description": {
+              "description": "Tool description shown to the user.",
+              "type": "string"
+            },
+            "args": {
+              "type": "object"
+            },
+            "redactedPaths": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "hints": {
+              "description": "MCP tool annotations. Informational only, MUST NOT be trusted for security decisions.",
+              "type": "object",
+              "properties": {
+                "readOnlyHint": {
+                  "type": "boolean"
+                },
+                "destructiveHint": {
+                  "type": "boolean"
+                },
+                "idempotentHint": {
+                  "type": "boolean"
+                },
+                "openWorldHint": {
+                  "type": "boolean"
+                }
+              }
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "policy_ask",
+                "tool_changed",
+                "new_tool",
+                "elevated_risk"
+              ]
+            },
+            "allowedScopes": {
+              "description": "Scopes the client may offer for this decision.",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "once",
+                  "conversation",
+                  "always"
+                ]
+              },
+              "minItems": 1
+            },
+            "expiresAt": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        }
+      ]
+    },
+    "ToolApprovalResolvedEvent": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/Envelope"
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "approvalId",
+            "toolCallId",
+            "decision"
+          ],
+          "properties": {
+            "type": {
+              "const": "tool.approval_resolved"
+            },
+            "approvalId": {
+              "$ref": "#/$defs/Id"
+            },
+            "toolCallId": {
+              "$ref": "#/$defs/Id"
+            },
+            "decision": {
+              "type": "string",
+              "enum": [
+                "approved",
+                "denied",
+                "expired",
+                "cancelled"
+              ]
+            },
+            "scope": {
+              "type": "string",
+              "enum": [
+                "once",
+                "conversation",
+                "always"
+              ]
+            },
+            "decidedBy": {
+              "description": "User id of the approver.",
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "ToolProgressEvent": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/Envelope"
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "toolCallId",
+            "progress"
+          ],
+          "properties": {
+            "type": {
+              "const": "tool.progress"
+            },
+            "toolCallId": {
+              "$ref": "#/$defs/Id"
+            },
+            "progress": {
+              "type": "number",
+              "minimum": 0
+            },
+            "total": {
+              "type": "number",
+              "minimum": 0
+            },
+            "message": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "ToolCompletedEvent": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/Envelope"
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "toolCallId",
+            "status",
+            "durationMs"
+          ],
+          "properties": {
+            "type": {
+              "const": "tool.completed"
+            },
+            "toolCallId": {
+              "$ref": "#/$defs/Id"
+            },
+            "status": {
+              "description": "`success`: server returned a result with isError=false. `error`: server returned isError=true or a protocol error. `denied`: user or policy denied. `cancelled`: run cancelled while the call was in flight. `timeout`: host timeout elapsed.",
+              "type": "string",
+              "enum": [
+                "success",
+                "error",
+                "denied",
+                "cancelled",
+                "timeout"
+              ]
+            },
+            "isError": {
+              "type": "boolean"
+            },
+            "content": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ContentBlock"
+              }
+            },
+            "structuredContent": {
+              "type": "object"
+            },
+            "truncated": {
+              "type": "boolean",
+              "description": "Absent means `false`."
+            },
+            "originalSizeBytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "fullResultUrl": {
+              "description": "Host URL returning the complete, redacted result. REQUIRED when truncated=true.",
+              "type": "string",
+              "format": "uri-reference"
+            },
+            "redactedPaths": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "mayHavePartiallyRun": {
+              "description": "True when status=cancelled|timeout and the server may have applied side effects.",
+              "type": "boolean"
+            },
+            "error": {
+              "$ref": "#/$defs/Error"
+            },
+            "durationMs": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "truncated": {
+                    "const": true
+                  }
+                },
+                "required": [
+                  "truncated"
+                ]
+              },
+              "then": {
+                "required": [
+                  "fullResultUrl"
+                ],
+                "properties": {
+                  "fullResultUrl": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "status": {
+                    "const": "success"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "content"
+                ],
+                "properties": {
+                  "content": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/ContentBlock"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "ReferencesAddedEvent": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/Envelope"
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "messageId",
+            "references"
+          ],
+          "properties": {
+            "type": {
+              "const": "references.added"
+            },
+            "messageId": {
+              "$ref": "#/$defs/Id"
+            },
+            "references": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Reference"
+              },
+              "minItems": 1
+            }
+          }
+        }
+      ]
+    },
+    "ConversationUpdatedEvent": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/Envelope"
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "changes"
+          ],
+          "properties": {
+            "type": {
+              "const": "conversation.updated"
+            },
+            "changes": {
+              "type": "object",
+              "minProperties": 1,
+              "properties": {
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "titleSource": {
+                  "type": "string",
+                  "enum": [
+                    "generated",
+                    "user"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "AuthRequiredEvent": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/Envelope"
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "server",
+            "reason"
+          ],
+          "properties": {
+            "type": {
+              "const": "auth.required"
+            },
+            "server": {
+              "$ref": "#/$defs/ServerRef"
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "not_connected",
+                "refresh_failed",
+                "revoked",
+                "insufficient_scope"
+              ]
+            },
+            "connectUrl": {
+              "description": "Host endpoint that starts the OAuth/OIDC flow for this user and server.",
+              "type": "string",
+              "format": "uri-reference"
+            },
+            "requiredScopes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "SuggestionsEvent": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/Envelope"
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "messageId",
+            "items"
+          ],
+          "properties": {
+            "type": {
+              "const": "suggestions"
+            },
+            "messageId": {
+              "$ref": "#/$defs/Id"
+            },
+            "items": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 10,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              }
+            }
+          }
+        }
+      ]
+    },
+    "CheckpointSavedEvent": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/Envelope"
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "checkpointId"
+          ],
+          "properties": {
+            "type": {
+              "const": "checkpoint.saved"
+            },
+            "checkpointId": {
+              "$ref": "#/$defs/Id"
+            }
+          }
+        }
+      ]
+    },
+    "PingEvent": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/Envelope"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "ping"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        }
+      ]
+    },
+    "CustomEvent": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/Envelope"
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "name",
+            "value"
+          ],
+          "properties": {
+            "type": {
+              "const": "custom"
+            },
+            "name": {
+              "description": "Namespaced name, e.g. `acme.chart`.",
+              "type": "string",
+              "pattern": "^[a-z0-9-]+(\\.[a-zA-Z0-9_-]+)+$"
+            },
+            "value": {}
+          }
+        }
+      ]
+    }
+  }
+}
