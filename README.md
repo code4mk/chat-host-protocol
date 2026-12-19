@@ -5,6 +5,7 @@
 [![Status](https://img.shields.io/badge/status-working%20draft-orange)](protocol/spec.md)
 [![Version](https://img.shields.io/badge/version-1.0.0--draft.5-blue)](protocol/spec.md#appendix-c-change-log)
 [![OpenAPI](https://img.shields.io/badge/OpenAPI-3.1-6BA539)](protocol/openapi.yml)
+[![API reference](https://img.shields.io/badge/API%20reference-Scalar-1a1a1a)](https://registry.scalar.com/@default-team-v5x16/apis/chat-host-protocol-chp-rest-api@latest)
 [![JSON Schema](https://img.shields.io/badge/JSON%20Schema-2020--12-005A9C)](protocol/event.schema.json)
 [![License](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 
@@ -91,6 +92,8 @@ CHP fixes the interface, not the implementation. It depends only on **HTTP, JSON
 | [`protocol/event.schema.json`](protocol/event.schema.json) | **Normative for event payloads.** JSON Schema 2020-12 covering all 21 stream events. |
 | [`protocol/openapi.yml`](protocol/openapi.yml) | **The REST surface.** OpenAPI 3.1 — 22 paths, 31 operations, with examples. Event schemas are copied in verbatim so the document is self-contained for code generators. |
 
+**[Browse the API reference →](https://registry.scalar.com/@default-team-v5x16/apis/chat-host-protocol-chp-rest-api@latest)** — every endpoint, schema, and example rendered, no checkout required.
+
 Where an example conflicts with the schema, the schema wins for payloads and `spec.md` wins for behavior.
 
 ## Design principles
@@ -140,6 +143,8 @@ A dropped connection does **not** cancel a run — the Host finishes and persist
 | **Extras** | `suggestions` · `checkpoint.saved` · `ping` · `custom` |
 
 ### REST surface
+
+The table below is a map; the [full reference](https://registry.scalar.com/@default-team-v5x16/apis/chat-host-protocol-chp-rest-api@latest) has every parameter, schema, and example.
 
 All paths are relative to a Host-defined base ending in the major version, e.g. `https://api.example.com/chp/v1`.
 
