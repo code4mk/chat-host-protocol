@@ -10,7 +10,7 @@ info:
     Behavior is normative in `SPEC.md`; section numbers (§) refer to that document.
 
     **Streaming endpoints** respond with `text/event-stream`. Each SSE `data:` line is
-    one JSON event defined in `chp-events.schema.json`. OpenAPI cannot describe an
+    one JSON event defined in `event.schema.json`. OpenAPI cannot describe an
     event stream precisely, so those responses reference the event schema for a
     single event.
 
@@ -20,10 +20,10 @@ info:
     **Versioning.** Clients SHOULD send `CHP-Version: 1.0`; Hosts MUST return it on every response (§5.1).
   contact:
     name: CHP Editors
-    url: https://github.com/your-org/chat-host-protocol
+    url: https://github.com/code4mk/chat-host-protocol
   license:
-    name: Apache 2.0
-    identifier: Apache-2.0
+    name: MIT
+    identifier: MIT
 
 servers:
   - url: '{scheme}://{host}{basePath}'
@@ -999,7 +999,7 @@ components:
             type: string
             description: |
               A `text/event-stream` body. The `data` line of each SSE message is one JSON
-              event matching `#/components/schemas/ChpEvent` (defined in `chp-events.schema.json`).
+              event matching `#/components/schemas/ChpEvent` (defined in `event.schema.json`).
             x-chp-event-schema:
               $ref: '#/components/schemas/ChpEvent'
           example: |
@@ -1143,8 +1143,8 @@ components:
   schemas:
 
     # BEGIN GENERATED: event schemas
-    # Copied from schema/chp-events.schema.json by tools/sync_event_schemas.py.
-    # Do not edit by hand: change the event schema and re-run the script.
+    # Mirrored verbatim from event.schema.json so this document is self-contained.
+    # Do not edit by hand: change event.schema.json and regenerate this block.
     ChpEvent:
       title: Chat Host Protocol (CHP) 1.0 - Stream Events
       description: JSON Schema for every event carried in the `data:` field of a CHP Server-Sent Events stream.

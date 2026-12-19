@@ -4,9 +4,9 @@
 **Status:** Working Draft
 **Date:** 2026-12-19
 **Editors:** _TBD_
-**Event schema:** [`schema/chp-events.schema.json`](schema/chp-events.schema.json)
-**REST API:** [`schema/chp-openapi.yaml`](schema/chp-openapi.yaml) (OpenAPI 3.1)
-**License:** _TBD (Apache-2.0 or CC-BY-4.0 recommended)_
+**Event schema:** [`event.schema.json`](event.schema.json)
+**REST API:** [`openapi.yml`](openapi.yml) (OpenAPI 3.1)
+**License:** MIT
 
 > "Chat Host Protocol" is a working name. Replace it consistently throughout this document, the schema `$id`, and the `CHP-Version` header when a final name is chosen.
 
@@ -51,8 +51,7 @@ This is a working draft. It is not yet stable and may change in incompatible way
 17. [Versioning, Capabilities, and Conformance](#17-versioning-capabilities-and-conformance)
 - [Appendix A. Complete Stream Example](#appendix-a-complete-stream-example)
 - [Appendix B. Consent Flow Example](#appendix-b-consent-flow-example)
-- [Appendix C. Implementation Notes](#appendix-c-implementation-notes)
-- [Appendix D. Change Log](#appendix-d-change-log)
+- [Appendix C. Change Log](#appendix-c-change-log)
 
 ---
 
@@ -60,7 +59,7 @@ This is a working draft. It is not yet stable and may change in incompatible way
 
 ### 1.1 Motivation
 
-Organizations building AI chat applications repeatedly re-implement the same contract between frontend and backend: a streaming format, conversation management endpoints, tool-call display, user approval of tool calls, citation of retrieved sources, cancellation, and feedback. Each implementation differs slightly, which prevents reuse of frontend components and makes every new backend — in Python, C#, PHP, Java, Node.js or any other language — a new integration project.
+Organizations building AI chat applications repeatedly re-implement the same contract between frontend and backend: a streaming format, conversation management endpoints, tool-call display, user approval of tool calls, citation of retrieved sources, cancellation, and feedback. Each implementation differs slightly, which prevents reuse of frontend components and makes every new backend, whatever language it is written in, a new integration project.
 
 MCP standardizes how an agent connects to tools and data. CHP standardizes how a chat application connects to an agent that hosts MCP.
 
@@ -125,8 +124,8 @@ JSON examples are illustrative. Where an example conflicts with the JSON Schema,
 ```
  ┌──────────────┐   HTTPS + SSE (CHP)   ┌────────────────────────────┐   MCP    ┌──────────────┐
  │    Client    │ ────────────────────▶ │            Host            │ ───────▶ │  MCP Server  │
- │ (React, iOS, │ ◀──────────────────── │  model · retrieval · agent │ ◀─────── │  (tools)     │
- │  Android...) │      events / JSON    │  MCP client sessions       │          └──────────────┘
+ │ (web, mobile,│ ◀──────────────────── │  model · retrieval · agent │ ◀─────── │  (tools)     │
+ │  desktop...) │      events / JSON    │  MCP client sessions       │          └──────────────┘
  └──────────────┘                       │  permissions · checkpoints │   OAuth  ┌──────────────┐
                                         │  token store (encrypted)   │ ───────▶ │  Identity    │
                                         └────────────────────────────┘          │  Provider    │
@@ -1284,7 +1283,7 @@ A Host claims conformance to a profile only if it passes the corresponding tests
 
 The conformance suite is a command-line tool run against a live Host. It MUST at minimum verify:
 
-1. every event validates against `chp-events.schema.json`;
+1. every event validates against `event.schema.json`;
 2. ordering rules O1–O12;
 3. SSE framing (§6.3) and headers (§6.8);
 4. cancellation mid-text and mid-tool (§8.3, O12);
@@ -1434,32 +1433,12 @@ data: {"v":"1.0","type":"run.completed","seq":10,"runId":"run_C","conversationId
 
 ---
 
-## Appendix C. Implementation Notes
-
-These notes are non-normative.
-
-**General**
-- Run the agent in a background task decoupled from the HTTP connection, writing events to the response and to a per-run buffer. This makes cancellation, disconnection, and `streamResume` straightforward.
-- Implement `seq` with a single per-run counter that is incremented in exactly one place.
-
-**Python (FastAPI / Starlette)** — return `StreamingResponse(gen(), media_type="text/event-stream")`; check the shared cancel flag between model chunks and before each tool call; use `asyncio` task cancellation for in-flight calls.
-
-**C# (ASP.NET Core)** — write to `Response.Body` and call `await Response.Body.FlushAsync()` after each event; pass a `CancellationToken` linked to the shared cancel flag; disable response buffering and compression for the stream route.
-
-**PHP** — disable output buffering (`while (ob_get_level()) ob_end_flush();`), call `flush()` after each event, set `X-Accel-Buffering: no` for nginx, and disable `zlib.output_compression`. PHP detects client disconnect only on write; rely on `POST /cancel` with a shared flag (§8.3). Increase `max_execution_time` for streaming routes or run the agent in a worker.
-
-**Reverse proxies** — disable buffering for stream routes (nginx `proxy_buffering off;`), and set read timeouts above the heartbeat interval.
-
-**Clients (React)** — use `fetch` with `ReadableStream` and an SSE parser; keep one reducer keyed by `messageId`, `reasoningId`, and `toolCallId`; render history and live streams with the same components by converting events into Message parts.
-
----
-
-## Appendix D. Change Log
+## Appendix C. Change Log
 
 | Version | Date | Changes |
 |---|---|---|
 | 1.0.0-draft.1 | 2026-12-19 | Initial working draft. Added OpenAPI document; tool permission endpoints addressed by `{serverId}/tools/{toolName}`; added §9.5.6 listing approvals; added `continue` capability. |
-| 1.0.0-draft.2 | 2026-12-19 | OpenAPI made self-contained (event schemas copied in by `tools/sync_event_schemas.py`); events restructured as envelope + own fields for code generators; schema defaults moved to descriptions; `GET /runs/{runId}/events` gains a JSON form and `?after=`; 500 responses on every operation. No wire-format changes. |
+| 1.0.0-draft.2 | 2026-12-19 | OpenAPI made self-contained (event schemas copied in from the event schema document); events restructured as envelope + own fields for code generators; schema defaults moved to descriptions; `GET /runs/{runId}/events` gains a JSON form and `?after=`; 500 responses on every operation. No wire-format changes. |
 | 1.0.0-draft.3 | 2026-12-19 | Added §8.5 Models and `GET /v1/models`; send-message takes `options.modelId` (replaces `options.model`); `run.started` requires `modelId`; `usage.model` renamed `usage.modelId`; `Run.modelId` and `Conversation.modelId`; error code `model_not_available`. |
 
 ---

@@ -3,10 +3,10 @@
 **An open protocol between chat clients and the agent backends that host MCP.**
 
 [![Status](https://img.shields.io/badge/status-working%20draft-orange)](protocol/spec.md)
-[![Version](https://img.shields.io/badge/version-1.0.0--draft.3-blue)](protocol/spec.md#appendix-d-change-log)
+[![Version](https://img.shields.io/badge/version-1.0.0--draft.3-blue)](protocol/spec.md#appendix-c-change-log)
 [![OpenAPI](https://img.shields.io/badge/OpenAPI-3.1-6BA539)](protocol/openapi.yml)
 [![JSON Schema](https://img.shields.io/badge/JSON%20Schema-2020--12-005A9C)](protocol/event.schema.json)
-[![License](https://img.shields.io/badge/license-Apache--2.0%20(proposed)-lightgrey)](#license)
+[![License](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 
 CHP is a language-neutral, framework-neutral contract between a chat **Client** — a web, desktop, or mobile UI — and an agent **Host**: the backend that runs the model, performs retrieval, maintains Model Context Protocol (MCP) sessions, and enforces tool permissions.
 
@@ -50,7 +50,7 @@ Every team building an AI chat product re-implements the same contract between f
 - citations that link an answer back to its sources;
 - cancellation, retries, and feedback.
 
-Every implementation differs slightly. The result: frontend components cannot be reused, and each new backend — Python, C#, PHP, Java, Node.js — becomes a bespoke integration project.
+Every implementation differs slightly. The result: frontend components cannot be reused, and each new backend becomes a bespoke integration project, whatever language it is written in.
 
 CHP fixes the interface, not the implementation. It depends only on **HTTP, JSON, and Server-Sent Events**, and makes no assumption about your model provider, agent framework, or storage.
 
@@ -59,8 +59,8 @@ CHP fixes the interface, not the implementation. It depends only on **HTTP, JSON
 ```
  ┌──────────────┐   HTTPS + SSE (CHP)   ┌────────────────────────────┐   MCP    ┌──────────────┐
  │    Client    │ ────────────────────▶ │            Host            │ ───────▶ │  MCP Server  │
- │ (React, iOS, │ ◀──────────────────── │  model · retrieval · agent │ ◀─────── │   (tools)    │
- │  Android...) │     events / JSON     │  MCP client sessions       │          └──────────────┘
+ │ (web, mobile,│ ◀──────────────────── │  model · retrieval · agent │ ◀─────── │   (tools)    │
+ │  desktop...) │     events / JSON     │  MCP client sessions       │          └──────────────┘
  └──────────────┘                       │  permissions · checkpoints │   OAuth  ┌──────────────┐
                                         │  token store (encrypted)   │ ───────▶ │   Identity   │
                                         └────────────────────────────┘          │   Provider   │
@@ -234,7 +234,7 @@ sequenceDiagram
     H-->>C: message.* → run.completed (stop)
 ```
 
-Because the pause is a completed HTTP response and a persisted checkpoint, consent works identically in PHP, in a serverless function, and behind a load balancer. There is no long-lived socket to keep alive, and the approval survives a page reload — `GET /conversations/{id}/approvals` restores the UI on any device.
+Because the pause is a completed HTTP response and a persisted checkpoint, consent works identically on a long-running server, in a serverless function, and behind a load balancer. There is no long-lived socket to keep alive, and the approval survives a page reload — `GET /conversations/{id}/approvals` restores the UI on any device.
 
 The Host **re-evaluates permissions at execution time**. If a tool was denied or its definition changed while the user was deciding, it does not run.
 
@@ -334,15 +334,12 @@ CHP does not define how a Host selects models, prompts, or retrieval strategies;
 Tracked honestly, because this is a draft:
 
 - **Name.** "Chat Host Protocol", the schema `$id` (`chp.example.org`), and the `CHP-Version` header all need the final name.
-- **Licence.** `openapi.yml` declares Apache-2.0; `spec.md` still says TBD; no `LICENSE` file exists yet.
 - **Attachments.** `message.attachmentIds` and `capabilities.attachments` exist, but upload mechanics are Host-defined — there is no CHP endpoint to upload a file.
 - **Knowledge bases.** `options.knowledgeBaseIds` is accepted, but no endpoint lets a Client discover valid ids.
 - **Conformance suite.** Specified in §17.5.2, not yet written.
-- **Sync tooling.** `openapi.yml` credits `tools/sync_event_schemas.py` for its generated block, but that script is not in the repository — the two copies are currently kept in step by hand.
-- **Reference implementations.** None yet. A Host SDK and a React client are the obvious first targets.
+- **Sync tooling.** The event schemas exist twice — in `event.schema.json` and mirrored into the `BEGIN GENERATED` block of `openapi.yml`. No generator is checked in, so the two copies are kept in step by hand.
+- **Reference implementations.** None yet. A Host library and a client library are the obvious first targets.
 - **Editors.** Listed as TBD.
-
-Stale internal links: the `spec.md` header points at `schema/chp-events.schema.json` and `schema/chp-openapi.yaml`; the files live at `protocol/event.schema.json` and `protocol/openapi.yml`.
 
 ## Contributing
 
@@ -352,8 +349,8 @@ Issues and pull requests are welcome, particularly:
 - ordering rules or error cases the specification does not cover;
 - conformance suite contributions.
 
-When changing the wire format, update all three artifacts together: `spec.md` for behavior, `event.schema.json` for payloads, and the `BEGIN GENERATED` block in `openapi.yml`, which mirrors the event schema verbatim. Add a row to [Appendix D](protocol/spec.md#appendix-d-change-log).
+When changing the wire format, update all three artifacts together: `spec.md` for behavior, `event.schema.json` for payloads, and the `BEGIN GENERATED` block in `openapi.yml`, which mirrors the event schema verbatim. Add a row to [Appendix C](protocol/spec.md#appendix-c-change-log).
 
 ## License
 
-Apache-2.0 is proposed and declared in `openapi.yml`; the `LICENSE` file has not been added yet. See [Open issues](#open-issues-before-10).
+[MIT](LICENSE) © 2026 code4mk.org.
