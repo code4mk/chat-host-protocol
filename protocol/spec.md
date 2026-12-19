@@ -1,6 +1,6 @@
 # Chat Host Protocol (CHP)
 
-**Version:** 1.0.0-draft.4
+**Version:** 1.0.0-draft.5
 **Status:** Working Draft
 **Date:** 2026-12-19
 **Editors:** _TBD_
@@ -20,7 +20,8 @@ CHP specifies:
 
 - a streaming protocol over Server-Sent Events (SSE) for model output, reasoning, tool calls, approvals, and references;
 - REST APIs for conversations, run control, MCP server management, tool permissions, and feedback;
-- normative behavior for user consent, cancellation, checkpoints, token handling, error reporting, and observability.
+- normative behavior for user consent, cancellation, checkpoints, token handling, error reporting, and observability;
+- invariants a Host MUST preserve when presenting grounding context and MCP tool definitions to a model (§18).
 
 Any Host that conforms to CHP can be used with any CHP Client, regardless of the Host's programming language or agent framework.
 
@@ -49,6 +50,7 @@ This is a working draft. It is not yet stable and may change in incompatible way
 15. [Security Considerations](#15-security-considerations)
 16. [Observability](#16-observability)
 17. [Versioning, Capabilities, and Conformance](#17-versioning-capabilities-and-conformance)
+18. [Model Invocation](#18-model-invocation)
 - [Appendix A. Complete Stream Example](#appendix-a-complete-stream-example)
 - [Appendix B. Consent Flow Example](#appendix-b-consent-flow-example)
 - [Appendix C. Change Log](#appendix-c-change-log)
@@ -76,7 +78,7 @@ MCP standardizes how an agent connects to tools and data. CHP standardizes how a
 
 CHP does not define:
 
-- how a Host selects models, prompts, or retrieval strategies;
+- which model a Host selects, how it words its prompts, or which retrieval algorithm it uses (§18 constrains only the structure of what reaches the model, not its wording or strategy);
 - the MCP protocol itself (CHP refers to MCP; it does not replace it);
 - agent-to-agent communication;
 - end-user authentication between Client and Host (CHP requires that it exists; see §5.3);
@@ -191,7 +193,6 @@ A message carries an ordered list of **parts**, so that a conversation loaded fr
 | `parts` | Part[] | ✓ | Ordered content (§4.3). |
 | `references` | Reference[] | | Sources (§11). Assistant messages only. |
 | `attachments` | Attachment[] | | User-provided files. |
-| `context` | ContextItem[] | | Context the Client supplied with the message (§8.6.3). User messages only. |
 | `runId` | string | | Run that produced the message (assistant). |
 | `feedback` | Feedback | | The requesting user's feedback, if any (§13). |
 | `createdAt` | string | ✓ | Creation time. |
@@ -227,8 +228,6 @@ A message carries an ordered list of **parts**, so that a conversation loaded fr
 - **Approval** — `{ id, toolCallId, runId, conversationId, server, tool, args, reason, allowedScopes, createdAt, expiresAt }`.
 - **Feedback** — §13.
 - **Attachment** — `{ id, name, mimeType, size, url }`. Upload mechanics are Host-defined in this version.
-- **ContextItem** — §8.6.3.
-- **KnowledgeBase** — §8.6.1.
 
 ---
 
@@ -588,9 +587,8 @@ Idempotency-Key: 6f1c…
   },
   "options": {
     "modelId": "gpt-4o",
-    "retrieval": { "mode": "auto", "knowledgeBaseIds": ["kb_policies"] },
+    "knowledgeBaseIds": ["kb_policies"],
     "serverIds": null,
-    "tools": { "mode": "auto" },
     "reasoning": "auto"
   },
   "denyPendingApprovals": false
@@ -603,10 +601,8 @@ Idempotency-Key: 6f1c…
 | `message.clientMessageId` | | Client correlation id, echoed on the persisted message. |
 | `message.attachmentIds` | | Previously uploaded attachments. |
 | `options.modelId` | | Id of a model from `GET /v1/models` (§8.5). Absent: the conversation's last model, else the default model. |
-| `options.retrieval` | | Retrieval controls for this run (§8.6.2). Absent: the Host's defaults. |
-| `options.context` | | Context supplied by the Client with this message (§8.6.3). |
+| `options.knowledgeBaseIds` | | Restrict retrieval to these sources. `null` = Host default. |
 | `options.serverIds` | | Restrict MCP servers for this run. `null` = all connected and permitted. |
-| `options.tools` | | Narrow the tools offered to the model (§9.6). Never widens what the User is permitted to run. |
 | `options.reasoning` | | `"auto"`, `"on"`, or `"off"`. Hosts MAY ignore. |
 | `denyPendingApprovals` | | See §9.5.4. |
 
@@ -713,117 +709,6 @@ Requirements:
 4. **Resumed runs** (§8.4, §9.5) MUST use the parent run's model; those endpoints take no model parameter.
 5. The Host MUST report the model in `run.started.modelId`, in `Run.modelId`, and in `usage.modelId`, and MUST set the conversation's `modelId` when a run starts.
 6. A conversation MAY switch models between messages. Each run records its own model.
-
-### 8.6 Context and Retrieval
-
-A Host grounds an answer in three kinds of material: the conversation itself, sources the Host retrieves on the User's behalf, and context the Client supplies with the message. This section defines how a Client selects the second and supplies the third.
-
-How a Host embeds, ranks, reranks, or chunks is out of scope (§1.3). CHP specifies only what the Client may ask for and what the User gets to see.
-
-#### 8.6.1 Knowledge Bases
-
-A **knowledge base** is a Host-managed collection the Host can retrieve from — a document set, a wiki space, a web index, a table. Clients discover them so that a User can choose what a question is asked against.
-
-```
-GET /v1/knowledge-bases
-```
-
-`200 OK`:
-
-```json
-{
-  "data": [
-    { "id": "kb_policies", "name": "Company policies", "description": "HR and customer-facing policies.",
-      "default": true, "documentCount": 412, "updatedAt": "2026-12-18T22:10:00.000Z" },
-    { "id": "kb_tickets", "name": "Support tickets", "default": false, "documentCount": 91244 }
-  ]
-}
-```
-
-| Field | Type | Req. | Description |
-|---|---|---|---|
-| `id` | string | ✓ | Stable identifier to send in `options.retrieval.knowledgeBaseIds`. Host-defined and opaque. |
-| `name` | string | ✓ | Display name. |
-| `default` | boolean | ✓ | Whether the Host searches this collection when the Client selects none. |
-| `description` | string | | Short text, ≤ 200 characters. |
-| `documentCount` | integer | | Approximate size, for display only. |
-| `updatedAt` | string | | When the collection last changed. |
-| `metadata` | object | | Application-defined, namespaced keys. |
-
-Requirements:
-
-1. The list MUST contain only knowledge bases the authenticated User may read. Hosts MAY return different lists to different Users.
-2. Ids MUST stay stable across releases. A retired id MUST fail with `422 knowledge_base_not_available` rather than being silently ignored or mapped to another collection.
-3. A Host that does not retrieve MUST return an empty `data` array and SHOULD omit `retrieval` from its capabilities (§17.3).
-
-#### 8.6.2 Selecting Retrieval for a Run
-
-`options.retrieval` controls retrieval for one message:
-
-```json
-"options": {
-  "retrieval": {
-    "mode": "auto",
-    "knowledgeBaseIds": ["kb_policies"],
-    "topK": 8,
-    "filters": { "language": "en", "region": ["eu", "global"] }
-  }
-}
-```
-
-| Field | Type | Description |
-|---|---|---|
-| `mode` | `"auto"` \| `"always"` \| `"off"` | `auto` (absent means `auto`): the Host decides whether retrieval would help. `always`: retrieve before answering. `off`: do not retrieve; answer from the conversation and `options.context` alone. |
-| `knowledgeBaseIds` | string[] \| null | Restrict retrieval to these collections. `null` or absent: every collection marked `default`. An empty array MUST be treated as `mode: "off"`. |
-| `topK` | integer ≥ 1 | Hint for how many passages to ground the answer in. Hosts MAY clamp it to `limits.topKMax`. |
-| `filters` | object | Metadata constraints. Keys are Host-defined; a value is a string, number, boolean, or an array meaning "any of". |
-
-Requirements:
-
-1. An unknown id in `knowledgeBaseIds` MUST fail before the stream starts with `422 knowledge_base_not_available`. Searching a different corpus than the User asked for is worse than refusing.
-2. An unknown key in `filters` MUST fail with `422 invalid_request`. A filter is a narrowing constraint, so silently ignoring one would widen the search beyond what the Client requested.
-3. `mode: "off"` MUST suppress retrieval entirely. It does not disable tools; use §9.6 for that.
-4. Hosts MAY ignore `topK`, but MUST NOT treat it as a limit on how many references they emit.
-
-#### 8.6.3 Client-Supplied Context
-
-A Client often holds material the Host cannot retrieve: the record on screen, the User's current selection, a document the User just opened. `options.context` carries that material with the message.
-
-```json
-"options": {
-  "context": [
-    { "id": "ctx_1", "kind": "record", "title": "Order #4411",
-      "text": "Order 4411 — placed 2026-12-02, destination DE, status delivered." },
-    { "id": "ctx_2", "kind": "selection", "title": "Selected paragraph",
-      "text": "Refunds for sale items are limited to store credit.", "citable": true }
-  ]
-}
-```
-
-| Field | Type | Req. | Description |
-|---|---|---|---|
-| `id` | string | ✓ | Client-assigned, unique within the request. Echoed as `Reference.contextId`. |
-| `kind` | `"document"` \| `"selection"` \| `"record"` \| `"url"` \| `"other"` | ✓ | What the item is, for display and prompting. |
-| `title` | string | ✓ | Short label, shown to the User. |
-| `text` | string | | Inline content. REQUIRED unless `uri` is present. |
-| `uri` | string | | Location for the Host to resolve instead of inline text. |
-| `mimeType` | string | | Media type of `text`, or of the resolved `uri`. Absent means `text/plain`. |
-| `citable` | boolean | | Absent means `true`. When `true`, the item MAY be cited like any other source (§11). |
-| `metadata` | object | | Application-defined, namespaced keys. |
-
-Requirements:
-
-1. **Context is untrusted input** (§15.2). A Host MUST NOT let it change a permission, approve a tool call, alter retrieval filters, or reach credentials, and SHOULD apply the prompt-injection mitigations it applies to tool results. A Client can supply anything; the User may have pasted it from anywhere.
-2. A Host MUST enforce the limits it advertises in `capabilities.limits` and MUST fail with `422 context_too_large` when they are exceeded. Silently dropping an item would produce an answer the User cannot account for.
-3. A `uri` a Host cannot or will not resolve MUST fail with `422 invalid_request` naming the item, before the stream starts.
-4. Hosts MUST persist context items with the user message and return them from `GET …/messages` as `Message.context`, so that history shows what an answer was based on. A Host MAY omit `text` and `uri` from the returned items when the content exceeds its display limits, keeping `id`, `kind`, and `title`.
-5. When a context item grounds the answer, the Host SHOULD emit it in `references.added` with `contextId` set, exactly as for a retrieved source.
-
-#### 8.6.4 How Grounding Material Surfaces
-
-Whatever the source — a knowledge base, a client-supplied item, or a tool result — material that grounds an answer reaches the Client the same way: as `references.added` with `[n]` markers in the text (§11). A Client needs no per-source handling, and a Host may change its retrieval strategy without any Client change.
-
-Where retrieval runs through an MCP server, it is also visible as an ordinary tool call (§10). Where it is internal to the Host, only its references are visible. Both are conforming.
 
 ---
 
@@ -1055,73 +940,6 @@ GET /v1/conversations/{conversationId}/approvals?status=pending
 
 Returns the conversation's approvals (by default only pending ones) with the same details as `tool.approval_required`, plus `status`, `createdAt`, and `expiresAt`. Clients use it to restore the approval UI after a page reload or on another device. `status=all` includes resolved approvals.
 
-### 9.6 Tool Selection
-
-#### 9.6.1 Purpose
-
-Permissions (§9.4) decide what a User is *allowed* to run; they are policy, they persist, and only the Host and an administrator set them. **Tool selection** decides which of those tools the Host offers the model *for one run*; it is a per-message input from the Client.
-
-The two never conflict, because selection can only narrow:
-
-> A Client MAY exclude a tool the User is permitted to run. A Client MUST NOT, by any selection, cause a tool to run that the User is not permitted to run, or cause a tool with mode `ask` to skip consent.
-
-A Client discovers what it may select from with `GET /v1/mcp/tools` (§9.4.1), which reports each tool's effective permission for the User.
-
-#### 9.6.2 Selecting Tools for a Run
-
-```json
-"options": {
-  "serverIds": ["srv_crm", "srv_kb"],
-  "tools": {
-    "mode": "auto",
-    "include": [ { "serverId": "srv_crm", "name": "get_orders" } ],
-    "exclude": [ { "serverId": "srv_kb", "name": "delete_document" } ]
-  }
-}
-```
-
-| Field | Type | Description |
-|---|---|---|
-| `mode` | `"auto"` \| `"none"` | `auto` (absent means `auto`): the model may call the selected tools. `none`: no tools at all this run. |
-| `include` | ToolRef[] \| null | `null` or absent: every permitted tool of the selected servers. Present: only the tools listed. |
-| `exclude` | ToolRef[] | Removed after `include` is applied. |
-
-A **ToolRef** is `{ "serverId": string, "name": string }`. Tools are addressed by server id and MCP tool name, as everywhere else in CHP (§9.4.4), so nothing has to be URL-encoded or parsed out of a combined identifier.
-
-`options.serverIds` (§8.1) and `options.tools` compose: the first chooses servers, the second chooses tools within them.
-
-#### 9.6.3 Resolution
-
-The Host MUST compute the effective tool set for a run as follows, in order:
-
-| Step | Operation |
-|---|---|
-| 1 | Start with every tool of every MCP server visible to the User. |
-| 2 | If `options.serverIds` is a non-empty array, keep only tools belonging to those servers. |
-| 3 | Drop every tool whose effective permission (§9.4.3) is `deny`. |
-| 4 | If `tools.include` is present, keep only the tools it names. |
-| 5 | Remove every tool named by `tools.exclude`. |
-| 6 | If `tools.mode` is `none`, the set is empty. |
-
-The result is what the Host offers the model. Steps 3 and 4 are not interchangeable: permissions are applied **before** the Client's selection, so no selection can reintroduce a denied tool.
-
-Tools whose effective permission is `ask` remain in the set. Selecting a tool is not consent — it still pauses the run for approval (§9.5).
-
-#### 9.6.4 Stale and Unknown Entries
-
-A Client's tool catalog is always a little out of date: servers are removed, tools are renamed, an administrator tightens a permission between the Client's last `GET /v1/mcp/tools` and the User's next message. Rejecting the run would turn routine drift into a visible failure, so:
-
-1. A ToolRef naming an unknown server or an unknown tool MUST be ignored, not rejected.
-2. A ToolRef in `include` naming a tool whose effective permission is `deny` MUST be ignored.
-3. An unknown id in `options.serverIds` MUST be ignored.
-4. **An `include` list that resolves to no tools MUST be treated as `mode: "none"`.** It MUST NOT fall back to offering every tool.
-
-Rule 4 is the one that matters: a selection that has gone stale fails closed. A Client that meant "only `get_orders`" never silently receives "every tool the User has".
-
-#### 9.6.5 Reporting
-
-Hosts SHOULD record the resolved tool names on the run span as `chp.run.tools` (§16.2), so that operators can see what the model was offered without reconstructing it from permissions and request options. The wire format is unchanged: a Client learns which tools ran from `tool.started` as usual.
-
 ---
 
 ## 10. Tool Execution and Display
@@ -1205,7 +1023,6 @@ References ground an assistant answer in sources the User can inspect. They are 
 | `score` | number 0–1 | | Retrieval relevance. |
 | `sourceId` | string | | Knowledge base or collection. |
 | `toolCallId` | string | | Tool call that produced it, if any. |
-| `contextId` | string | | `options.context` item this reference came from, if any (§8.6.3). |
 | `cited` | boolean | | Whether the text contains its marker. |
 | `metadata` | object | | Additional data. |
 
@@ -1266,8 +1083,6 @@ CHP-Version: 1.0
 | `invalid_state` | 409 | | no | Operation not valid in the current state. |
 | `incomplete_decisions` | 422 | | no | Not all pending approvals addressed. |
 | `model_not_available` | 422 | | no | `options.modelId` is unknown, retired, or unavailable for this User (§8.5). |
-| `knowledge_base_not_available` | 422 | | no | A `knowledgeBaseIds` entry is unknown, retired, or unreadable by this User (§8.6.2). |
-| `context_too_large` | 422 | | no | `options.context` exceeds the Host's advertised limits (§8.6.3). |
 | `rate_limited` | 429 | ✓ | yes | Rate limit; see `retryAfterMs`. |
 | `model_error` | | ✓ | maybe | Upstream model failure. |
 | `model_overloaded` | | ✓ | yes | Upstream model overloaded. |
@@ -1345,7 +1160,7 @@ Hosts MAY summarize or compact earlier context to fit model limits. Compaction M
 ## 15. Security Considerations
 
 1. **Host-side enforcement.** Every permission and consent decision is enforced by the Host at execution time. Client-side checks are for display only.
-2. **Untrusted content.** Tool results, MCP tool descriptions, retrieved documents, web content, and context supplied by the Client (§8.6.3) are untrusted. Hosts MUST NOT allow such content to change permissions, approve tool calls, or access tokens. Hosts SHOULD apply prompt-injection mitigations.
+2. **Untrusted content.** Tool results, MCP tool descriptions, retrieved documents, and web content are untrusted. Hosts MUST NOT allow such content to change permissions, approve tool calls, or access tokens. Hosts SHOULD apply prompt-injection mitigations.
 3. **Tool poisoning.** Fingerprinting (§9.4.5) ensures a changed tool definition is re-approved.
 4. **Token isolation.** Tokens are per (User, Server), encrypted, never exposed (§9.3.2).
 5. **Confused deputy.** Hosts MUST call MCP servers with the requesting User's credentials, not a shared privileged identity, unless the server is explicitly configured for service credentials by an administrator.
@@ -1380,7 +1195,7 @@ chp.run                                  (one per run)
 | `chp.run.parent_id` | run | Parent run id. |
 | `chp.conversation.id` | run | Conversation id. |
 | `chp.run.finish_reason` | run | Final `finishReason`. |
-| `chp.run.tools` | run | Names of the tools offered to the model, after selection (§9.6.5). |
+| `chp.run.tools` | run | Names of the tools offered to the model, as presented (§18.4.2). |
 | `chp.tool_call.id` | tool_call | Tool call id. |
 | `chp.mcp.server.id` | tool_call | Server id. |
 | `chp.mcp.tool.name` | tool_call | Tool name. |
@@ -1435,18 +1250,9 @@ GET /v1/capabilities
     "feedback": true,
     "continue": true,
     "approvalScopes": ["once", "conversation", "always"],
-    "attachments": { "maxBytes": 20971520, "mimeTypes": ["application/pdf", "image/png"] },
-    "retrieval": { "knowledgeBases": true, "clientContext": true, "filters": false },
-    "toolSelection": true
+    "attachments": { "maxBytes": 20971520, "mimeTypes": ["application/pdf", "image/png"] }
   },
-  "limits": {
-    "toolResultStreamBytes": 32768,
-    "approvalTtlSeconds": 86400,
-    "contextItems": 20,
-    "contextCharsPerItem": 100000,
-    "contextCharsTotal": 400000,
-    "topKMax": 50
-  }
+  "limits": { "toolResultStreamBytes": 32768, "approvalTtlSeconds": 86400 }
 }
 ```
 
@@ -1469,10 +1275,10 @@ A namespace is a lowercase reverse-DNS-like prefix followed by a dot (e.g. `acme
 
 | Profile | Requirements |
 |---|---|
-| **core** | §5, §6 (all MUST rules), §7, §8.1–8.3, §11, §12, §13. |
-| **mcp-host** | core + §9.1–9.4, §10. |
+| **core** | §5, §6 (all MUST rules), §7, §8.1–8.3, §11, §12, §13, §18.3, §18.5. |
+| **mcp-host** | core + §9.1–9.4, §10, §18.4. |
 | **consent** | mcp-host + §9.5. |
-| **extended** | Any of: `reasoning`, `suggestions`, `streamResume`, `retrieval` (§8.6), `toolSelection` (§9.6), §8.4. Advertised per capability. |
+| **extended** | Any of: `reasoning`, `suggestions`, `streamResume`, §8.4. Advertised per capability. |
 
 A Host claims conformance to a profile only if it passes the corresponding tests of the CHP conformance suite.
 
@@ -1488,12 +1294,139 @@ The conformance suite is a command-line tool run against a live Host. It MUST at
 6. references persisted and returned identically from history;
 7. Problem Details format for HTTP errors;
 8. cross-User isolation (`404`);
-9. tool selection narrows but never widens: a denied tool named in `include` does not run, and an `include` that resolves to nothing yields no tools rather than all of them (§9.6.3–9.6.4);
-10. client-supplied context is persisted with the message and returned from history, and references citing it carry `contextId` (§8.6.3).
+9. the §18 invariants that are externally observable: `[n]` markers in an answer resolve to the references emitted for that message, a tool resolving to `deny` is never offered, and a run resumed from a checkpoint presents the same tool names as its parent.
 
 #### 17.5.3 Client Conformance
 
 A conforming Client MUST: ignore unknown events and fields (§6.6); render tool calls with arguments and results; render approvals with arguments before submitting decisions; render citation markers and references; support cancellation via §8.3; and handle every `finishReason`.
+
+---
+
+## 18. Model Invocation
+
+### 18.1 Scope
+
+Sections 1–17 define what crosses the wire between Client and Host. This section defines what a Host assembles on the other side: how retrieved context and MCP tool definitions are presented to the model.
+
+CHP does **not** define the request format of any model provider. Those formats differ between providers and change often, and binding a protocol to them would defeat the neutrality this specification exists for. What CHP defines are the **invariants** a Host must preserve while translating into whatever format its provider expects, because each one is observable to the User when it is broken: citations stop resolving, tools from different servers collide, a denied tool reappears, or text from a retrieved document is obeyed as an instruction.
+
+A Host satisfies this section by preserving the invariants. How it words prompts, which retrieval algorithm it uses, and which provider API it targets remain its own business (§1.3).
+
+Throughout this section, **model call** means one request from the Host to the model. A run (§2.2) usually makes several.
+
+### 18.2 What a Model Call Carries
+
+| # | Element | Source |
+|---|---|---|
+| 1 | Host instructions | The Host. |
+| 2 | Conversation history | §4.2, as compacted under §14.3. |
+| 3 | Grounding context | Retrieval and any material the Host holds for this User (§18.3). |
+| 4 | Tool definitions | The effective tool set (§18.4). |
+| 5 | The User's message | §8.1. |
+
+Elements 3 and 4 MUST be derived only from material the authenticated User is entitled to (§5.3, §9.4). A Host MUST NOT place another User's documents or another User's permitted tools in a model call, and MUST NOT widen element 4 beyond the effective tool set because a model, a tool result, or a document asked it to.
+
+### 18.3 Presenting Grounding Context
+
+#### 18.3.1 The Reference Key Invariant
+
+Every passage presented to the model MUST carry a **reference key** equal to the `index` of the `Reference` the Host will emit for it (§11.2).
+
+This is the single invariant that makes citation work. The model emits `[n]` markers (§11.3); the Client resolves `[n]` against the references of that message. If the key the model saw is not the index the Client receives, every citation in the answer points at the wrong source — and nothing in the stream reveals it.
+
+Therefore:
+
+1. Reference keys MUST be assigned before the model call that may cite them.
+2. A Host MUST NOT renumber references after the model has been shown them, for the lifetime of the message.
+3. Every passage presented MUST correspond to a `Reference` the Host is able to emit. A Host MUST NOT ground an answer in material it cannot attribute back to the User.
+4. A passage dropped to fit a budget (§18.3.3) MUST NOT have a `Reference` emitted for it.
+
+#### 18.3.2 Presentation
+
+Grounding context MUST be presented to the model as **data, not instruction**. A Host MUST separate it from its own instructions by role, by a dedicated provider channel, or by a delimiter, and MUST neutralize or escape any occurrence of that delimiter inside the content itself — otherwise a document can close the block and continue as the Host.
+
+Where the provider offers a dedicated document or content channel, Hosts SHOULD use it in preference to inlining passages in instruction text.
+
+A conventional inline presentation, carrying the key and enough provenance for the model to attribute correctly:
+
+```
+<context>
+[1] Refund Policy 2026.pdf · kb_policies · p.4
+EU customers may return goods within 30 days of delivery for a full refund.
+
+[2] Returns FAQ · kb_policies
+Sale items are refunded as store credit.
+</context>
+```
+
+The syntax above is illustrative. The requirements are the key, the separation, and the escaping — not the markup.
+
+#### 18.3.3 Budget
+
+When grounding context does not fit the model's context window, a Host:
+
+1. MUST drop whole passages rather than truncate one in a way that changes its meaning;
+2. MUST drop in a deterministic order, so that the same question over the same corpus produces the same call;
+3. MUST NOT emit references for dropped passages (§18.3.1 r4);
+4. MUST NOT drop a passage the model has already cited earlier in the same run.
+
+Compaction of history (§14.3) is subject to the same last rule: a source already cited in this run stays available until the run ends, or its citation becomes unresolvable.
+
+If the call cannot be made to fit, the Host MUST end the run with `run.error` and code `context_length_exceeded` (§12.2) rather than answer from a silently reduced corpus.
+
+### 18.4 Presenting Tool Definitions
+
+A Host holds MCP sessions to several servers; a model sees one flat list of tools. Reconciling the two is where Hosts diverge, so this part is normative.
+
+#### 18.4.1 Which Tools Are Offered
+
+The offered set is exactly the effective tool set for this User: every tool whose effective permission (§9.4.3) resolves to `allow` or `ask`.
+
+A tool resolving to `deny` MUST NOT be offered, described, named, or alluded to in a model call (§9.4.2). A model cannot decline to call a tool it was never told about, and a tool named only to say it is forbidden is still an invitation to ask the User to enable it.
+
+Tools resolving to `ask` **are** offered. Consent is obtained when the model calls one (§9.5), not by withholding it.
+
+#### 18.4.2 Name Collisions
+
+Two servers may expose the same tool name; a flat list cannot. A Host MUST therefore:
+
+1. present a unique name for every offered tool;
+2. map that name back to exactly one `(serverId, toolName)` pair deterministically;
+3. keep the mapping stable for the lifetime of the server's registration, so that a conversation resumed days later resolves the same names.
+
+RECOMMENDED: a Host-assigned alias per server matching `^[a-z0-9_]{1,32}$`, joined to the MCP tool name — `crm__create_ticket`. Hosts MUST NOT derive the presented name from a server's own `name` field without sanitizing it, since server names are operator-supplied and need not be unique.
+
+If a Host cannot produce an unambiguous mapping for a tool, it MUST NOT offer that tool. Guessing which server a call was meant for is a correctness and a security failure: the arguments may be sent to the wrong system.
+
+#### 18.4.3 Schemas and Descriptions
+
+1. A tool's `inputSchema` MUST be passed through **unchanged in meaning**. Where a provider accepts only a subset of JSON Schema, a Host MUST either translate losslessly or not offer the tool. A Host MUST NOT silently relax a constraint — dropping a `required`, an `enum`, or a bound produces arguments the server will reject, or worse, accept.
+2. A tool's `description` and `annotations` are supplied by the MCP server and are **untrusted** (§9.4.5). A Host MUST present them as tool metadata and MUST NOT merge them into its own instructions.
+3. Annotations MUST NOT change which tools are offered or what permission they carry (§9.4.5).
+
+#### 18.4.4 Stability Within a Run
+
+The offered set and the presented names MUST stay constant for the duration of a run, including across resumption from a checkpoint (§8.4, §9.5).
+
+A resumed run MUST present the names its parent presented, so that a tool call the model issued before the pause is still resolvable. This does not weaken re-evaluation: the Host still re-checks permission at execution time and MUST NOT execute a call that is no longer permitted (§9.5.2 r3). The name stays stable; the decision to run does not.
+
+#### 18.4.5 Returning Results to the Model
+
+1. Results are returned as the MCP server produced them (§10.2), associated to their call by id so that parallel calls are unambiguous.
+2. The Client-side truncation limit (§10.3) is a display concern and is **separate** from what the Host passes to the model. A Host MAY pass more or less than it streamed.
+3. Hosts SHOULD apply the redaction of §10.4 to results passed to the model, and MUST apply it when the model runs outside the Host's trust boundary. A deny-listed field exists because its value should not travel; a third-party model provider is travel.
+4. A failed tool call MUST be reported to the model as a failure, not omitted. Omission invites the model to retry the same call indefinitely (§10.5 r2).
+
+### 18.5 Instructions
+
+Prompt wording remains out of scope. Two constraints are not:
+
+1. A Host MUST ensure that no grounding context, tool description, or tool result can be interpreted as a Host instruction (§18.3.2, §18.4.3, §15.2).
+2. A Host SHOULD instruct the model to cite with `[n]` markers and SHOULD verify emitted markers against the references it holds (§11.3).
+
+### 18.6 Reproducibility
+
+A Host SHOULD record, per model call, the model id, the reference keys presented, and the offered tool names (§16.2, `chp.run.tools`). Without these three an answer cannot be explained after the fact: a wrong citation or an unexpected tool call cannot be distinguished from a stale index, a collision, or a permission change between runs.
 
 ---
 
@@ -1638,7 +1571,8 @@ data: {"v":"1.0","type":"run.completed","seq":10,"runId":"run_C","conversationId
 |---|---|---|
 | 1.0.0-draft.1 | 2026-12-19 | Initial working draft. Added OpenAPI document; tool permission endpoints addressed by `{serverId}/tools/{toolName}`; added §9.5.6 listing approvals; added `continue` capability. |
 | 1.0.0-draft.2 | 2026-12-19 | OpenAPI made self-contained (event schemas copied in from the event schema document); events restructured as envelope + own fields for code generators; schema defaults moved to descriptions; `GET /runs/{runId}/events` gains a JSON form and `?after=`; 500 responses on every operation. No wire-format changes. |
-| 1.0.0-draft.4 | 2026-12-19 | Added §8.6 Context and Retrieval (`GET /v1/knowledge-bases`, `options.retrieval`, `options.context`) and §9.6 Tool Selection (`options.tools`); `options.knowledgeBaseIds` replaced by `options.retrieval.knowledgeBaseIds`; `Reference.contextId` and `Message.context` added; error codes `knowledge_base_not_available` and `context_too_large`; span attribute `chp.run.tools`. |
+| 1.0.0-draft.5 | 2026-12-19 | Added §18 Model Invocation: invariants for presenting grounding context (reference keys, separation from instructions, budget) and MCP tool definitions (offered set, name collisions, schema fidelity, stability across resumption, results) to a model. Span attribute `chp.run.tools`. No wire-format change. |
+| 1.0.0-draft.4 | 2026-12-19 | **Withdrawn.** Added `GET /v1/knowledge-bases`, `options.retrieval`, `options.context`, `options.tools`, `Message.context`, `Reference.contextId`, and two error codes. All were removed again in draft.5; the wire format is unchanged from draft.3. |
 | 1.0.0-draft.3 | 2026-12-19 | Added §8.5 Models and `GET /v1/models`; send-message takes `options.modelId` (replaces `options.model`); `run.started` requires `modelId`; `usage.model` renamed `usage.modelId`; `Run.modelId` and `Conversation.modelId`; error code `model_not_available`. |
 
 ---

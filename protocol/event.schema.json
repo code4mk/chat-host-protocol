@@ -552,12 +552,6 @@
           "description": "Set when the reference came from a tool call.",
           "$ref": "#/$defs/Id"
         },
-        "contextId": {
-          "description": "Set when the reference came from an `options.context` item supplied by the Client (spec.md §8.6.3). Equals that item's `id`.",
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 256
-        },
         "cited": {
           "description": "True if the final text contains a marker for this reference.",
           "type": "boolean"
