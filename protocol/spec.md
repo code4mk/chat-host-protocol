@@ -1057,7 +1057,7 @@ Content-Type: application/problem+json
 CHP-Version: 1.0
 
 {
-  "type": "https://chp.example.org/errors/approvals_pending",
+  "type": "https://code4mk.org/chat-host-protocol/errors/approvals_pending",
   "title": "Approvals pending",
   "status": 409,
   "code": "approvals_pending",

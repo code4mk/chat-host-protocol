@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://chp.example.org/schema/1.0/chp-events.schema.json",
+  "$id": "https://code4mk.org/chat-host-protocol/schema/1.0/event.schema.json",
   "title": "Chat Host Protocol (CHP) 1.0 - Stream Events",
-  "description": "JSON Schema for every event carried in the `data:` field of a CHP Server-Sent Events stream. Each event is a JSON object with a common envelope and a `type` discriminator. Receivers MUST ignore unknown properties and unknown event types (see SPEC.md §6.6).",
+  "description": "JSON Schema for every event carried in the `data:` field of a CHP Server-Sent Events stream. Each event is a JSON object with a common envelope and a `type` discriminator. Receivers MUST ignore unknown properties and unknown event types (see spec.md §6.6).",
   "type": "object",
   "required": [
     "type"
@@ -85,7 +85,7 @@
       "maxLength": 256
     },
     "Envelope": {
-      "description": "Fields present on every event (SPEC.md §6.2). Each event definition adds its own required `type` constant.",
+      "description": "Fields present on every event (spec.md §6.2). Each event definition adds its own required `type` constant.",
       "type": "object",
       "required": [
         "v",
@@ -180,7 +180,7 @@
       ],
       "properties": {
         "code": {
-          "description": "Stable machine-readable code. Standard codes are listed in SPEC.md §12.2; custom codes MUST be namespaced (`acme.quota_exceeded`).",
+          "description": "Stable machine-readable code. Standard codes are listed in spec.md §12.2; custom codes MUST be namespaced (`acme.quota_exceeded`).",
           "type": "string",
           "pattern": "^([a-z][a-z0-9_]*|[a-z0-9-]+(\\.[a-z0-9_-]+)+)$"
         },
@@ -250,7 +250,7 @@
       }
     },
     "ContentBlock": {
-      "description": "MCP tool result content block, passed through unchanged (SPEC.md §10.2).",
+      "description": "MCP tool result content block, passed through unchanged (spec.md §10.2).",
       "oneOf": [
         {
           "$ref": "#/$defs/TextContent"
@@ -470,7 +470,7 @@
       }
     },
     "Reference": {
-      "description": "A source used to ground the assistant's answer (SPEC.md §11).",
+      "description": "A source used to ground the assistant's answer (spec.md §11).",
       "type": "object",
       "required": [
         "id",
@@ -915,7 +915,7 @@
               "type": "string"
             },
             "args": {
-              "description": "Arguments after redaction (SPEC.md §10.4).",
+              "description": "Arguments after redaction (spec.md §10.4).",
               "type": "object"
             },
             "redactedPaths": {

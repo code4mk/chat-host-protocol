@@ -266,7 +266,7 @@ Non-streaming errors use **RFC 9457 Problem Details** with two additions, `code`
 
 ```json
 {
-  "type": "https://chp.example.org/errors/approvals_pending",
+  "type": "https://code4mk.org/chat-host-protocol/errors/approvals_pending",
   "title": "Approvals pending",
   "status": 409,
   "code": "approvals_pending",
@@ -333,7 +333,7 @@ CHP does not define how a Host selects models, prompts, or retrieval strategies;
 
 Tracked honestly, because this is a draft:
 
-- **Name.** "Chat Host Protocol", the schema `$id` (`chp.example.org`), and the `CHP-Version` header all need the final name.
+- **Name.** "Chat Host Protocol" is a working name. Settling it means updating the `CHP-Version` header, the `chp.` reserved prefix, and the identifier URIs under `code4mk.org/chat-host-protocol/`.
 - **Attachments.** `message.attachmentIds` and `capabilities.attachments` exist, but upload mechanics are Host-defined — there is no CHP endpoint to upload a file.
 - **Knowledge bases.** `options.knowledgeBaseIds` is accepted, but no endpoint lets a Client discover valid ids.
 - **Conformance suite.** Specified in §17.5.2, not yet written.

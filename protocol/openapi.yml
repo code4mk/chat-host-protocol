@@ -7,7 +7,7 @@ info:
   summary: REST and streaming endpoints for AI chat applications that act as MCP hosts.
   description: |
     This document describes every HTTP endpoint of the Chat Host Protocol (CHP) 1.0.
-    Behavior is normative in `SPEC.md`; section numbers (§) refer to that document.
+    Behavior is normative in `spec.md`; section numbers (§) refer to that document.
 
     **Streaming endpoints** respond with `text/event-stream`. Each SSE `data:` line is
     one JSON event defined in `event.schema.json`. OpenAPI cannot describe an
@@ -1031,7 +1031,7 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
           example:
-            type: https://chp.example.org/errors/unauthenticated
+            type: https://code4mk.org/chat-host-protocol/errors/unauthenticated
             title: Unauthenticated
             status: 401
             code: unauthenticated
@@ -1044,7 +1044,7 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
           example:
-            type: https://chp.example.org/errors/permission_locked
+            type: https://code4mk.org/chat-host-protocol/errors/permission_locked
             title: Permission locked
             status: 403
             code: permission_locked
@@ -1058,7 +1058,7 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
           example:
-            type: https://chp.example.org/errors/not_found
+            type: https://code4mk.org/chat-host-protocol/errors/not_found
             title: Not found
             status: 404
             code: not_found
@@ -1073,7 +1073,7 @@ components:
           examples:
             approvalsPending:
               value:
-                type: https://chp.example.org/errors/approvals_pending
+                type: https://code4mk.org/chat-host-protocol/errors/approvals_pending
                 title: Approvals pending
                 status: 409
                 code: approvals_pending
@@ -1082,7 +1082,7 @@ components:
                 pendingApprovalIds: [apr_31]
             runInProgress:
               value:
-                type: https://chp.example.org/errors/run_in_progress
+                type: https://code4mk.org/chat-host-protocol/errors/run_in_progress
                 title: Run in progress
                 status: 409
                 code: run_in_progress
@@ -1096,7 +1096,7 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
           example:
-            type: https://chp.example.org/errors/invalid_request
+            type: https://code4mk.org/chat-host-protocol/errors/invalid_request
             title: Invalid request
             status: 422
             code: invalid_request
@@ -1113,7 +1113,7 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
           example:
-            type: https://chp.example.org/errors/rate_limited
+            type: https://code4mk.org/chat-host-protocol/errors/rate_limited
             title: Rate limited
             status: 429
             code: rate_limited
@@ -1127,7 +1127,7 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
           example:
-            type: https://chp.example.org/errors/internal_error
+            type: https://code4mk.org/chat-host-protocol/errors/internal_error
             title: Internal error
             status: 500
             code: internal_error
@@ -1149,7 +1149,7 @@ components:
       title: Chat Host Protocol (CHP) 1.0 - Stream Events
       description: JSON Schema for every event carried in the `data:` field of a CHP Server-Sent Events stream.
         Each event is a JSON object with a common envelope and a `type` discriminator. Receivers MUST ignore
-        unknown properties and unknown event types (see SPEC.md §6.6).
+        unknown properties and unknown event types (see spec.md §6.6).
       type: object
       required:
       - type
@@ -1185,7 +1185,7 @@ components:
       minLength: 1
       maxLength: 256
     Envelope:
-      description: Fields present on every event (SPEC.md §6.2). Each event definition adds its own required
+      description: Fields present on every event (spec.md §6.2). Each event definition adds its own required
         `type` constant.
       type: object
       required:
@@ -1259,7 +1259,7 @@ components:
       - retryable
       properties:
         code:
-          description: Stable machine-readable code. Standard codes are listed in SPEC.md §12.2; custom codes
+          description: Stable machine-readable code. Standard codes are listed in spec.md §12.2; custom codes
             MUST be namespaced (`acme.quota_exceeded`).
           type: string
           pattern: ^([a-z][a-z0-9_]*|[a-z0-9-]+(\.[a-z0-9_-]+)+)$
@@ -1310,7 +1310,7 @@ components:
           type: string
           format: date-time
     ContentBlock:
-      description: MCP tool result content block, passed through unchanged (SPEC.md §10.2).
+      description: MCP tool result content block, passed through unchanged (spec.md §10.2).
       oneOf:
       - $ref: '#/components/schemas/TextContent'
       - $ref: '#/components/schemas/ImageContent'
@@ -1444,7 +1444,7 @@ components:
         annotations:
           $ref: '#/components/schemas/Annotations'
     Reference:
-      description: A source used to ground the assistant's answer (SPEC.md §11).
+      description: A source used to ground the assistant's answer (spec.md §11).
       type: object
       required:
       - id
@@ -1738,7 +1738,7 @@ components:
             description: Human-friendly tool title.
             type: string
           args:
-            description: Arguments after redaction (SPEC.md §10.4).
+            description: Arguments after redaction (spec.md §10.4).
             type: object
           redactedPaths:
             description: JSON Pointers of fields replaced with "[REDACTED]".
