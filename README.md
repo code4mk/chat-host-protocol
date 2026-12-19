@@ -3,7 +3,7 @@
 **An open protocol between chat clients and the agent backends that host MCP.**
 
 [![Status](https://img.shields.io/badge/status-working%20draft-orange)](protocol/spec.md)
-[![Version](https://img.shields.io/badge/version-1.0.0--draft.3-blue)](protocol/spec.md#appendix-c-change-log)
+[![Version](https://img.shields.io/badge/version-1.0.0--draft.4-blue)](protocol/spec.md#appendix-c-change-log)
 [![OpenAPI](https://img.shields.io/badge/OpenAPI-3.1-6BA539)](protocol/openapi.yml)
 [![JSON Schema](https://img.shields.io/badge/JSON%20Schema-2020--12-005A9C)](protocol/event.schema.json)
 [![License](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
@@ -27,6 +27,8 @@ Any Host that conforms to CHP works with any CHP Client, whatever language or ag
 - [A run, end to end](#a-run-end-to-end)
 - [Human-in-the-loop consent](#human-in-the-loop-consent)
 - [Permission model](#permission-model)
+- [Grounding: retrieval and context](#grounding-retrieval-and-context)
+- [Tool selection](#tool-selection)
 - [References and citations](#references-and-citations)
 - [Errors](#errors)
 - [Conformance](#conformance)
@@ -78,7 +80,7 @@ CHP fixes the interface, not the implementation. It depends only on **HTTP, JSON
 
 ## Status
 
-**Working Draft — `1.0.0-draft.3`.** Not yet stable; it may change in incompatible ways before 1.0.0 is published. Implementers are encouraged to build against it and open issues.
+**Working Draft — `1.0.0-draft.4`.** Not yet stable; it may change in incompatible ways before 1.0.0 is published. Implementers are encouraged to build against it and open issues.
 
 "Chat Host Protocol" is a working name.
 
@@ -88,7 +90,7 @@ CHP fixes the interface, not the implementation. It depends only on **HTTP, JSON
 |---|---|
 | [`protocol/spec.md`](protocol/spec.md) | **The specification.** Normative for behavior: 17 sections plus worked examples. |
 | [`protocol/event.schema.json`](protocol/event.schema.json) | **Normative for event payloads.** JSON Schema 2020-12 covering all 21 stream events. |
-| [`protocol/openapi.yml`](protocol/openapi.yml) | **The REST surface.** OpenAPI 3.1 — 22 paths, 31 operations, with examples. Event schemas are copied in verbatim so the document is self-contained for code generators. |
+| [`protocol/openapi.yml`](protocol/openapi.yml) | **The REST surface.** OpenAPI 3.1 — 23 paths, 32 operations, with examples. Event schemas are copied in verbatim so the document is self-contained for code generators. |
 
 Where an example conflicts with the schema, the schema wins for payloads and `spec.md` wins for behavior.
 
@@ -144,7 +146,7 @@ All paths are relative to a Host-defined base ending in the major version, e.g. 
 
 | Area | Endpoints |
 |---|---|
-| **Discovery** | `GET /capabilities` · `GET /models` |
+| **Discovery** | `GET /capabilities` · `GET /models` · `GET /knowledge-bases` |
 | **Conversations** | `GET,POST /conversations` · `GET,PATCH,DELETE /conversations/{id}` · `GET /conversations/{id}/messages` · `GET /conversations/{id}/approvals` |
 | **Runs** | `POST /conversations/{id}/messages` *(SSE)* · `GET /runs/{id}` · `POST /runs/{id}/cancel` · `POST /runs/{id}/continue` *(SSE)* · `POST /runs/{id}/approvals` *(SSE)* · `GET /runs/{id}/events` · `GET /runs/{id}/tool-calls/{tcId}/result` |
 | **MCP servers** | `GET,POST /mcp/servers` · `GET,PATCH,DELETE /mcp/servers/{id}` · `POST /mcp/servers/{id}/connect` · `DELETE /mcp/servers/{id}/connection` · `POST /mcp/servers/{id}/refresh-tools` |
@@ -254,6 +256,54 @@ MCP tool annotations such as `readOnlyHint` and `destructiveHint` come from the 
 
 **Redaction** is mandatory. Before arguments or results reach events, display storage, logs, or telemetry, fields matching a deny-list (`password`, `token`, `api_key`, `authorization`, `client_secret`, …) are replaced with `"[REDACTED]"` and their JSON Pointers listed in `redactedPaths`. What the MCP server receives is unaffected.
 
+## Grounding: retrieval and context
+
+A Host answers from three kinds of material, and CHP keeps them distinct on the wire.
+
+**Host-side retrieval.** `GET /knowledge-bases` lists the collections a user may search, so a Client can offer a real picker instead of hard-coding ids. Per message:
+
+```json
+"retrieval": {
+  "mode": "auto",
+  "knowledgeBaseIds": ["kb_policies"],
+  "topK": 8,
+  "filters": { "region": ["eu", "global"] }
+}
+```
+
+`mode` is `auto`, `always`, or `off`. Two failures are deliberately loud rather than silent: an unknown knowledge base id and an unknown filter key both fail with `422` before the stream opens. Quietly searching a different corpus, or quietly dropping a constraint the Client asked for, is worse than refusing.
+
+**Client-supplied context.** Some material the Host cannot retrieve — the record on screen, the user's selection, a document they just opened. It travels with the message:
+
+```json
+"context": [
+  { "id": "ctx_1", "kind": "record", "title": "Order #4411",
+    "text": "Order 4411 — placed 2026-12-02, destination DE, status delivered." }
+]
+```
+
+Context is **untrusted input**, on the same footing as a tool result: it can never change a permission, approve a call, alter a filter, or reach a credential. It is persisted with the message, so history shows what an answer was based on, and when it grounds the answer it is citable like any other source — the reference carries `contextId` pointing back at the item.
+
+**Retrieval strategy stays out of scope.** How a Host embeds, chunks, ranks, or reranks is its own business. CHP fixes only what the Client may ask for and what the user gets to see — which means a Host can replace its entire retrieval stack without a single Client change.
+
+Whatever the source, grounding material surfaces identically: as `references.added` with `[n]` markers.
+
+## Tool selection
+
+Permissions decide what a user is *allowed* to run. Selection decides what the Host offers the model *for one run*. The two never conflict, because selection only ever narrows:
+
+```json
+"tools": {
+  "mode": "auto",
+  "include": [ { "serverId": "srv_crm", "name": "get_orders" } ],
+  "exclude": [ { "serverId": "srv_kb", "name": "delete_document" } ]
+}
+```
+
+Resolution runs in a fixed order — servers, then **permissions**, then the Client's include/exclude — so no selection can reintroduce a denied tool, and selecting an `ask` tool is not consent: it still pauses for approval.
+
+The important rule is what happens when a Client's catalog has gone stale. Unknown servers and tools are ignored rather than rejected, because catalogs drift between page load and message. But **an `include` list that resolves to nothing yields no tools, never all of them.** A selection that has gone stale fails closed.
+
 ## References and citations
 
 Grounding is first-class, not an afterthought. A `Reference` carries `index`, `kind`, `title`, `url`, `snippet`, `location` (page, section, line, or timestamp), `score`, and the `toolCallId` that produced it.
@@ -276,7 +326,7 @@ Non-streaming errors use **RFC 9457 Problem Details** with two additions, `code`
 }
 ```
 
-Twenty standard codes are defined — `run_in_progress`, `permission_locked`, `model_not_available`, `context_length_exceeded`, `loop_detected`, `budget_exceeded`, and others. Custom codes must be namespaced.
+Twenty-two standard codes are defined — `run_in_progress`, `permission_locked`, `model_not_available`, `context_length_exceeded`, `loop_detected`, `budget_exceeded`, and others. Custom codes must be namespaced.
 
 A **tool failure is not a run error**: it surfaces as `tool.completed` with `status: "error"`, and the agent may recover.
 
@@ -334,8 +384,7 @@ CHP does not define how a Host selects models, prompts, or retrieval strategies;
 Tracked honestly, because this is a draft:
 
 - **Name.** "Chat Host Protocol" is a working name. Settling it means updating the `CHP-Version` header, the `chp.` reserved prefix, and the identifier URIs under `code4mk.org/chat-host-protocol/`.
-- **Attachments.** `message.attachmentIds` and `capabilities.attachments` exist, but upload mechanics are Host-defined — there is no CHP endpoint to upload a file.
-- **Knowledge bases.** `options.knowledgeBaseIds` is accepted, but no endpoint lets a Client discover valid ids.
+- **Attachments.** `message.attachmentIds` and `capabilities.attachments` exist, but upload mechanics are Host-defined — there is no CHP endpoint to upload a file. This is the last input path still unspecified, now that retrieval and context are covered by §8.6.
 - **Conformance suite.** Specified in §17.5.2, not yet written.
 - **Sync tooling.** The event schemas exist twice — in `event.schema.json` and mirrored into the `BEGIN GENERATED` block of `openapi.yml`. No generator is checked in, so the two copies are kept in step by hand.
 - **Reference implementations.** None yet. A Host library and a client library are the obvious first targets.

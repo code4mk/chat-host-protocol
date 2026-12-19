@@ -3,7 +3,7 @@ jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 
 info:
   title: Chat Host Protocol (CHP) REST API
-  version: 1.0.0-draft.3
+  version: 1.0.0-draft.4
   summary: REST and streaming endpoints for AI chat applications that act as MCP hosts.
   description: |
     This document describes every HTTP endpoint of the Chat Host Protocol (CHP) 1.0.
@@ -47,6 +47,8 @@ tags:
     description: Host discovery (§17.3).
   - name: Models
     description: Models the Host offers for chat (§8.5).
+  - name: Knowledge Bases
+    description: Collections the Host can retrieve from (§8.6.1).
   - name: Conversations
     description: Conversation management (§7).
   - name: Runs
@@ -102,6 +104,28 @@ paths:
               schema: { $ref: '#/components/schemas/ModelList' }
               examples:
                 default: { $ref: '#/components/examples/ModelList' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /knowledge-bases:
+    get:
+      tags: [Knowledge Bases]
+      operationId: listKnowledgeBases
+      summary: List knowledge bases
+      description: |
+        Returns the collections this User may retrieve from (§8.6.1). Clients use it to let a User
+        choose what a question is asked against, and send the chosen ids as
+        `options.retrieval.knowledgeBaseIds`. A Host that does not retrieve returns an empty list.
+      responses:
+        '200':
+          description: Available knowledge bases.
+          headers:
+            CHP-Version: { $ref: '#/components/headers/CHP-Version' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KnowledgeBaseList' }
+              examples:
+                default: { $ref: '#/components/examples/KnowledgeBaseList' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '500': { $ref: '#/components/responses/InternalError' }
 
@@ -1089,7 +1113,7 @@ components:
                 retryable: true
                 activeRunId: run_7Q2
     InvalidRequest:
-      description: '`invalid_request`, `incomplete_decisions`, or `model_not_available`.'
+      description: '`invalid_request`, `incomplete_decisions`, `model_not_available`, `knowledge_base_not_available`, or `context_too_large`.'
       headers:
         CHP-Version: { $ref: '#/components/headers/CHP-Version' }
       content:
@@ -1506,6 +1530,12 @@ components:
         toolCallId:
           description: Set when the reference came from a tool call.
           $ref: '#/components/schemas/Id'
+        contextId:
+          description: Set when the reference came from an `options.context` item supplied by the Client
+            (spec.md §8.6.3). Equals that item's `id`.
+          type: string
+          minLength: 1
+          maxLength: 256
         cited:
           description: True if the final text contains a marker for this reference.
           type: boolean
@@ -2191,6 +2221,102 @@ components:
           minItems: 1
           items: { $ref: '#/components/schemas/Model' }
 
+    # ── Knowledge bases & context ──
+    KnowledgeBase:
+      type: object
+      required: [id, name, default]
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 256
+          description: Stable id to send in `options.retrieval.knowledgeBaseIds`. Host-defined; Clients MUST NOT parse it.
+        name: { type: string, description: Display name. }
+        default: { type: boolean, description: Whether the Host searches this collection when the Client selects none. }
+        description: { type: string, maxLength: 200 }
+        documentCount: { type: integer, minimum: 0, description: Approximate size, for display only. }
+        updatedAt: { $ref: '#/components/schemas/Timestamp' }
+        metadata: { $ref: '#/components/schemas/Metadata' }
+
+    KnowledgeBaseList:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/KnowledgeBase' }
+
+    RetrievalOptions:
+      type: object
+      description: Retrieval controls for one run (§8.6.2).
+      properties:
+        mode:
+          type: string
+          enum: [auto, always, off]
+          description: Absent means `auto`. `off` suppresses retrieval; it does not disable tools.
+        knowledgeBaseIds:
+          type: [array, 'null']
+          description: 'Restrict retrieval to these collections. `null` or absent: every collection marked `default`. An empty array is treated as `mode: off`. An unknown id fails with `422 knowledge_base_not_available`.'
+          items: { type: string }
+        topK:
+          type: integer
+          minimum: 1
+          description: Hint for how many passages to ground the answer in. Hosts MAY clamp to `limits.topKMax`.
+        filters:
+          type: object
+          description: Metadata constraints. Keys are Host-defined; a value is a string, number, boolean, or an array meaning "any of". An unknown key MUST fail with `422 invalid_request`.
+
+    ContextItem:
+      type: object
+      description: Material the Client supplies with a message (§8.6.3). Untrusted input.
+      required: [id, kind, title]
+      anyOf:
+        - required: [text]
+        - required: [uri]
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 256
+          description: Client-assigned, unique within the request. Echoed as `Reference.contextId`.
+        kind:
+          type: string
+          enum: [document, selection, record, url, other]
+        title: { type: string, description: Short label shown to the User. }
+        text: { type: string, description: Inline content. REQUIRED unless `uri` is present. }
+        uri: { type: string, format: uri-reference, description: Location for the Host to resolve instead of inline text. }
+        mimeType: { type: string, description: Media type of `text`, or of the resolved `uri`. Absent means `text/plain`. }
+        citable: { type: boolean, description: Absent means `true`. When `true`, the item MAY be cited like any other source. }
+        metadata: { $ref: '#/components/schemas/Metadata' }
+
+    ToolRef:
+      type: object
+      required: [serverId, name]
+      properties:
+        serverId: { $ref: '#/components/schemas/Id' }
+        name: { type: string, pattern: '^[A-Za-z0-9_.-]{1,128}$' }
+
+    ToolSelection:
+      type: object
+      description: |
+        Narrows the tools offered to the model for one run (§9.6). Selection is applied after
+        permissions, so it can never cause a denied tool to run, and never skips consent for an
+        `ask` tool. Unknown or denied entries are ignored rather than rejected; an `include` that
+        resolves to no tools yields no tools, not all of them.
+      properties:
+        mode:
+          type: string
+          enum: [auto, none]
+          description: Absent means `auto`. `none` offers no tools at all this run.
+        include:
+          type: [array, 'null']
+          description: '`null` or absent: every permitted tool of the selected servers. Present: only these.'
+          items: { $ref: '#/components/schemas/ToolRef' }
+        exclude:
+          type: array
+          description: Removed after `include` is applied.
+          items: { $ref: '#/components/schemas/ToolRef' }
+
     # ── Capabilities ──
     Capabilities:
       type: object
@@ -2222,12 +2348,24 @@ components:
               properties:
                 maxBytes: { type: integer, minimum: 0 }
                 mimeTypes: { type: array, items: { type: string } }
+            retrieval:
+              type: object
+              description: Absent means the Host does not retrieve (§8.6).
+              properties:
+                knowledgeBases: { type: boolean, description: '`GET /knowledge-bases` returns collections and `knowledgeBaseIds` is honored.' }
+                clientContext: { type: boolean, description: '`options.context` is accepted.' }
+                filters: { type: boolean, description: '`options.retrieval.filters` is honored.' }
+            toolSelection: { type: boolean, description: '`options.tools` is honored (§9.6).' }
         limits:
           type: object
           properties:
             toolResultStreamBytes: { type: integer, minimum: 0 }
             approvalTtlSeconds: { type: integer, minimum: 0 }
             maxMessageChars: { type: integer, minimum: 0 }
+            contextItems: { type: integer, minimum: 0, description: Maximum `options.context` items per message. }
+            contextCharsPerItem: { type: integer, minimum: 0 }
+            contextCharsTotal: { type: integer, minimum: 0 }
+            topKMax: { type: integer, minimum: 1, description: Largest `options.retrieval.topK` the Host honors. }
 
     # ── Conversations ──
     Conversation:
@@ -2292,6 +2430,10 @@ components:
         attachments:
           type: array
           items: { $ref: '#/components/schemas/Attachment' }
+        context:
+          type: array
+          description: Context the Client supplied with this message (§8.6.3). User messages only. A Host MAY return items without `text`/`uri` when the content exceeds its display limits.
+          items: { $ref: '#/components/schemas/ContextItem' }
         runId: { $ref: '#/components/schemas/Id' }
         feedback: { $ref: '#/components/schemas/Feedback' }
         error: { $ref: '#/components/schemas/Error' }
@@ -2416,12 +2558,15 @@ components:
               minLength: 1
               maxLength: 256
               description: 'Id of a model from `GET /models`. Absent means the conversation''s last model, or else the default model. An unknown or unavailable id fails with `422 model_not_available`.'
-            knowledgeBaseIds:
-              type: [array, 'null']
-              items: { type: string }
+            retrieval: { $ref: '#/components/schemas/RetrievalOptions' }
+            context:
+              type: array
+              description: Material the Client supplies with this message (§8.6.3). Untrusted input; it never affects permissions.
+              items: { $ref: '#/components/schemas/ContextItem' }
             serverIds:
               type: [array, 'null']
               items: { $ref: '#/components/schemas/Id' }
+            tools: { $ref: '#/components/schemas/ToolSelection' }
             reasoning: { type: string, enum: [auto, on, off], description: Absent means `auto`. Hosts MAY ignore. }
         denyPendingApprovals:
           type: boolean
@@ -2642,7 +2787,21 @@ components:
           continue: true
           approvalScopes: [once, conversation, always]
           attachments: { maxBytes: 20971520, mimeTypes: [application/pdf, image/png] }
-        limits: { toolResultStreamBytes: 32768, approvalTtlSeconds: 86400 }
+          retrieval: { knowledgeBases: true, clientContext: true, filters: false }
+          toolSelection: true
+        limits:
+          toolResultStreamBytes: 32768
+          approvalTtlSeconds: 86400
+          contextItems: 20
+          contextCharsPerItem: 100000
+          contextCharsTotal: 400000
+          topKMax: 50
+
+    KnowledgeBaseList:
+      value:
+        data:
+          - { id: kb_policies, name: Company policies, description: HR and customer-facing policies., default: true, documentCount: 412, updatedAt: '2026-12-18T22:10:00.000Z' }
+          - { id: kb_tickets, name: Support tickets, default: false, documentCount: 91244 }
 
     ModelList:
       value:
@@ -2753,8 +2912,13 @@ components:
           attachmentIds: []
         options:
           modelId: gpt-4o
-          knowledgeBaseIds: [kb_policies]
+          retrieval: { mode: auto, knowledgeBaseIds: [kb_policies], topK: 8 }
+          context:
+            - { id: ctx_1, kind: record, title: 'Order #4411', text: 'Order 4411 — placed 2026-12-02, destination DE, status delivered.' }
           serverIds: null
+          tools:
+            mode: auto
+            exclude: [ { serverId: srv_crm, name: delete_customer } ]
           reasoning: auto
         denyPendingApprovals: false
 
